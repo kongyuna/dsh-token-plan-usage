@@ -198,10 +198,10 @@ test("formatCreditRatio compacts big counters and refuses partial input", () => 
 
 test("summarize puts the tightest short window on top and long window below", () => {
 	const summary = mod.usageFormat.summarize([OPENCODE, DEEPSEEK]);
-	assert.equal(summary.top, 80);
-	assert.equal(summary.bottom, 12);
-	assert.equal(summary.topEntry.window.key, "rolling");
-	assert.equal(summary.bottomEntry.window.key, "weekly");
+	assert.equal(summary.arcs[0].remaining, 80);
+	assert.equal(summary.arcs[1].remaining, 12);
+	assert.equal(summary.arcs[0].entry.window.key, "rolling");
+	assert.equal(summary.arcs[1].entry.window.key, "weekly");
 	assert.equal(summary.hasPercent, true);
 	assert.equal(summary.exhausted, false);
 });
@@ -209,13 +209,13 @@ test("summarize puts the tightest short window on top and long window below", ()
 test("summarize treats a reached limit as exhausted", () => {
 	const summary = mod.usageFormat.summarize([{ ...OPENCODE, windows: [{ key: "weekly", kind: "percent", status: "rate-limited", usedPercent: 100 }] }]);
 	assert.equal(summary.exhausted, true);
-	assert.equal(summary.bottom, 0);
+	assert.equal(summary.arcs[0].remaining, 0);
 });
 
 test("summarize falls back when only a monthly window exists", () => {
 	const summary = mod.usageFormat.summarize([{ ...XIAOMI, status: "ok", windows: [{ key: "monthly", kind: "percent", usedPercent: 42 }] }]);
-	assert.equal(summary.top, 58);
-	assert.equal(summary.bottom, 0);
+	assert.equal(summary.arcs[0].remaining, 58);
+	assert.equal(summary.arcs.length, 1);
 	assert.equal(summary.hasPercent, true);
 });
 
@@ -225,14 +225,14 @@ test("summarize follows the independent ring slots across plans", () => {
 		{ planId: "opencode-go", metric: "rolling" },
 		{ planId: "opencode-go", metric: "monthly" }
 	]);
-	assert.equal(summary.top, 80);
-	assert.equal(summary.bottom, 54);
-	assert.equal(summary.topEntry.window.key, "rolling");
-	assert.equal(summary.bottomEntry.window.key, "monthly");
+	assert.equal(summary.arcs[0].remaining, 80);
+	assert.equal(summary.arcs[1].remaining, 54);
+	assert.equal(summary.arcs[0].entry.window.key, "rolling");
+	assert.equal(summary.arcs[1].entry.window.key, "monthly");
 	const balanceOnly = mod.usageFormat.summarize([OPENCODE, deepseek], [{ planId: "deepseek", metric: "balance" }]);
 	assert.equal(balanceOnly.hasPercent, false);
 	assert.equal(balanceOnly.hasAmount, true);
-	assert.equal(balanceOnly.topEntry.kind, "amount");
+	assert.equal(balanceOnly.arcs[0].entry.kind, "amount");
 });
 
 test("summarize follows the configured window order (first two drive the ring)", () => {
@@ -245,10 +245,10 @@ test("summarize follows the configured window order (first two drive the ring)",
 		]
 	};
 	const summary = mod.usageFormat.summarize([reordered]);
-	assert.equal(summary.top, 54);
-	assert.equal(summary.bottom, 80);
-	assert.equal(summary.topEntry.window.key, "monthly");
-	assert.equal(summary.bottomEntry.window.key, "rolling");
+	assert.equal(summary.arcs[0].remaining, 54);
+	assert.equal(summary.arcs[1].remaining, 80);
+	assert.equal(summary.arcs[0].entry.window.key, "monthly");
+	assert.equal(summary.arcs[1].entry.window.key, "rolling");
 });
 
 test("plan section prints remaining percentages instead of used", () => {
@@ -263,8 +263,8 @@ test("plan section prints remaining percentages instead of used", () => {
 test("summarize marks a balance-only set as having no percent", () => {
 	const summary = mod.usageFormat.summarize([DEEPSEEK]);
 	assert.equal(summary.hasPercent, false);
-	assert.equal(summary.top, 0);
-	assert.equal(summary.bottom, 0);
+	assert.equal(summary.arcs[0].remaining, 0);
+	assert.equal(summary.arcs.length, 1);
 });
 
 test("summaryText names the two arcs", () => {
@@ -330,15 +330,19 @@ test("display config card renders multi-select plans, metrics and the icon choic
 				{ id: "deepseek", kind: "deepseek-balance", label: "DeepSeek", metrics: ["balance"] }
 			],
 			selectedPlans: ["opencode-go", "deepseek"],
-			ring: [
-				{ planId: "opencode-go", metric: "rolling" },
-				{ planId: "deepseek", metric: "balance" }
-			]
+			ringCount: 2,
+			ringLimit: 4,
+			rings: {
+				2: [
+					{ planId: "opencode-go", metric: "rolling" },
+					{ planId: "deepseek", metric: "balance" }
+				]
+			}
 		},
 		initialPreview: { status: "ready", plans: [OPENCODE, DEEPSEEK] }
 	});
 	const texts = textsOf(tree);
-	for (const expected of ["显示内容", "显示套餐（多选）", "OpenCode Go", "DeepSeek", "圆环显示（单独设置）", "上半", "下半", "不显示", "满额", "示例效果", "保存"]) {
+	for (const expected of ["显示内容", "显示套餐（多选）", "OpenCode Go", "DeepSeek", "圆环显示（单独设置）", "第 1 段", "第 2 段", "保存", "示例效果"]) {
 		assert.ok(texts.includes(expected), `missing ${expected}; got ${texts.join(" | ")}`);
 	}
 	assert.ok(texts.some((text) => text.includes("5 小时")));
@@ -354,9 +358,9 @@ test("display config card renders multi-select plans, metrics and the icon choic
 
 test("summarize turns a balance slot with capacity into a ratio arc", () => {
 	const summary = mod.usageFormat.summarize([DEEPSEEK], [{ planId: "deepseek", metric: "balance", capacity: 200 }]);
-	assert.equal(summary.topEntry.kind, "amount");
-	assert.equal(summary.topEntry.capacity, 200);
-	assert.ok(Math.abs(summary.top - 55) < 0.001);
+	assert.equal(summary.arcs[0].entry.kind, "amount");
+	assert.equal(summary.arcs[0].entry.capacity, 200);
+	assert.ok(Math.abs(summary.arcs[0].remaining - 55) < 0.001);
 	assert.equal(summary.hasArc, true);
 	const amountOnly = mod.usageFormat.summarize([DEEPSEEK], [{ planId: "deepseek", metric: "balance" }]);
 	assert.equal(amountOnly.hasArc, false);
@@ -370,8 +374,8 @@ test("summarize falls back to the last good windows for the ring", () => {
 		last: { windows: [{ key: "weekly", kind: "percent", status: "ok", usedPercent: 88, resetsAt: "2026-11-09T00:00:00.000Z" }], fetchedAt: 5 }
 	};
 	const summary = mod.usageFormat.summarize([failing], [{ planId: "opencode-go", metric: "weekly" }]);
-	assert.equal(summary.topEntry.window.key, "weekly");
-	assert.equal(summary.top, 12);
+	assert.equal(summary.arcs[0].entry.window.key, "weekly");
+	assert.equal(summary.arcs[0].remaining, 12);
 });
 
 test("summarize keeps ring slot positions when the first metric is missing", () => {
@@ -379,10 +383,10 @@ test("summarize keeps ring slot positions when the first metric is missing", () 
 		{ planId: "opencode-go", metric: "missing" },
 		{ planId: "opencode-go", metric: "weekly" }
 	]);
-	assert.equal(summary.topEntry, null);
-	assert.equal(summary.top, 0);
-	assert.equal(summary.bottomEntry.window.key, "weekly");
-	assert.equal(summary.bottom, 12);
+	assert.equal(summary.arcs[0].entry, null);
+	assert.equal(summary.arcs[0].remaining, 0);
+	assert.equal(summary.arcs[1].entry.window.key, "weekly");
+	assert.equal(summary.arcs[1].remaining, 12);
 });
 
 test("an exhausted arc does not mute the whole ring", () => {
@@ -399,9 +403,9 @@ test("an exhausted arc does not mute the whole ring", () => {
 	];
 	const summary = mod.usageFormat.summarize([plan], ring);
 	assert.equal(summary.exhausted, true);
-	assert.equal(summary.topExhausted, true);
-	assert.equal(summary.bottomExhausted, false);
-	assert.equal(summary.bottom, 50);
+	assert.equal(summary.arcs[0].exhausted, true);
+	assert.equal(summary.arcs[1].exhausted, false);
+	assert.equal(summary.arcs[1].remaining, 50);
 	const store = fakeStore({ plans: [plan], display: { plans: [{ id: "opencode-go" }], ring }, status: "ok" });
 	const tree = mod.usageFooterAction({ store, t: tr });
 	const button = nodesWhere(tree, (node) => node.type === "button")[0];
@@ -571,4 +575,99 @@ test("card is absent when closed but still renders a hover tip", () => {
 	const tips = nodesWhere(tree, (node) => node.props?.["data-tpu"] === "tip");
 	assert.equal(tips.length, 1);
 	assert.equal(tips[0].props.children, "OpenCode Go · 5 小时 剩余 80%");
+});
+
+// ── ring segments (1–4) ───────────────────────────────────────────────────
+
+const THREE_SLOTS = [
+	{ planId: "opencode-go", metric: "rolling" },
+	{ planId: "opencode-go", metric: "weekly" },
+	{ planId: "opencode-go", metric: "monthly" }
+];
+const FOUR_SLOTS = [...THREE_SLOTS, { planId: "deepseek", metric: "balance", capacity: 200 }];
+
+test("ringArcPaths keeps the original two-segment halves exactly", () => {
+	assert.deepEqual(mod.usageFormat.ringArcPaths(2), [mod.usageFormat.RING_UP, mod.usageFormat.RING_DOWN]);
+});
+
+test("ringArcPaths yields one path per segment for 1 to 4 segments", () => {
+	for (const count of [1, 2, 3, 4]) {
+		assert.equal(mod.usageFormat.ringArcPaths(count).length, count, `count ${count}`);
+	}
+	const [full] = mod.usageFormat.ringArcPaths(1);
+	assert.match(full, /^M14 3\.5 A10\.5 10\.5 0 1 1 14 24\.5 A10\.5 10\.5 0 1 1 14 3\.5$/);
+});
+
+test("three and four segments are evenly spaced arcs with fixed gaps", () => {
+	for (const count of [3, 4]) {
+		for (const path of mod.usageFormat.ringArcPaths(count)) {
+			assert.match(path, /^M[\d.-]+ [\d.-]+ A10\.5 10\.5 0 [01] 1 [\d.-]+ [\d.-]+$/, path);
+		}
+	}
+	// The first arc starts left of centre, so it is centred on the top of the ring.
+	const [first] = mod.usageFormat.ringArcPaths(3);
+	assert.ok(Number(first.match(/^M([\d.-]+) /)[1]) < 14);
+});
+
+test("summarize returns one arc per segment and keeps missing positions empty", () => {
+	const three = mod.usageFormat.summarize([OPENCODE], THREE_SLOTS);
+	assert.equal(three.arcs.length, 3);
+	assert.equal(three.arcs[0].remaining, 80);
+	assert.equal(three.arcs[2].remaining, 54);
+
+	const gap = mod.usageFormat.summarize([OPENCODE], [
+		{ planId: "opencode-go", metric: "missing" },
+		{ planId: "opencode-go", metric: "weekly" },
+		{ planId: "opencode-go", metric: "monthly" }
+	]);
+	assert.equal(gap.arcs[0].entry, null);
+	assert.equal(gap.arcs[1].remaining, 12);
+	assert.equal(gap.arcs[2].remaining, 54);
+});
+
+test("summarize handles four segments with a balance ratio in the last slot", () => {
+	const summary = mod.usageFormat.summarize([OPENCODE, DEEPSEEK], FOUR_SLOTS);
+	assert.equal(summary.arcs.length, 4);
+	assert.ok(Math.abs(summary.arcs[3].remaining - 55) < 0.001);
+	const onlyAmount = mod.usageFormat.summarize([DEEPSEEK], [{ planId: "deepseek", metric: "balance" }]);
+	assert.equal(onlyAmount.amountEntry.kind, "amount");
+	assert.equal(onlyAmount.hasArc, false);
+});
+
+test("the footer ring draws one value arc per configured segment", () => {
+	for (const count of [1, 3, 4]) {
+		const slots = FOUR_SLOTS.slice(0, count);
+		const store = fakeStore({ plans: [OPENCODE, DEEPSEEK], display: { plans: ["opencode-go"], ringCount: count, ring: slots }, status: "ok" });
+		const tree = mod.usageFooterAction({ store, t: tr });
+		const ring = nodesWhere(tree, (node) => node.props?.["data-tpu"] === "ring")[0];
+		// Each segment draws its own path geometry; the centre mark adds none.
+		const drawn = new Set(nodesWhere(ring, (node) => node.type === "path").map((node) => node.props.d));
+		assert.equal(drawn.size, count, `count ${count}`);
+	}
+});
+
+test("the config card shows one row per segment and disables counts beyond the pool", () => {
+	const tree = mod.displayConfigCard({
+		t: tr,
+		store: fakeStore({}),
+		initialData: {
+			status: "ready",
+			error: null,
+			plans: [
+				{ id: "opencode-go", kind: "opencode-go", label: "OpenCode Go", metrics: ["rolling", "weekly", "monthly"] }
+			],
+			selectedPlans: ["opencode-go"],
+			ringCount: 3,
+			ringLimit: 3,
+			rings: { 3: THREE_SLOTS }
+		},
+		initialPreview: { status: "empty", plans: [] }
+	});
+	const texts = textsOf(tree);
+	assert.ok(texts.includes("第 1 段") && texts.includes("第 3 段"));
+	assert.ok(!texts.includes("第 4 段"));
+	const four = nodesWhere(tree, (node) => node.type === "button" && node.props.children === "4")[0];
+	assert.equal(four.props.disabled, true);
+	const three = nodesWhere(tree, (node) => node.type === "button" && node.props.children === "3")[0];
+	assert.equal(three.props["aria-pressed"], "true");
 });

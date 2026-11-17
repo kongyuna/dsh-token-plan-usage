@@ -133,13 +133,12 @@ test("usage route renders the selected plan with its configured window order", a
 	assert.equal(res.body.plans.length, 1);
 	assert.equal(res.body.plans[0].id, "opencode-go");
 	assert.deepEqual(res.body.plans[0].windows.map((window) => window.key), ["rolling", "weekly", "monthly"]);
-	assert.deepEqual(res.body.display, {
-		plans: ["opencode-go"],
-		ring: [
-			{ planId: "opencode-go", metric: "rolling" },
-			{ planId: "opencode-go", metric: "weekly" }
-		]
-	});
+	assert.deepEqual(res.body.display.plans, ["opencode-go"]);
+	assert.equal(res.body.display.ringCount, 2);
+	assert.deepEqual(res.body.display.ring, [
+		{ planId: "opencode-go", metric: "rolling" },
+		{ planId: "opencode-go", metric: "weekly" }
+	]);
 	assert.ok(!JSON.stringify(res.body).includes("sk-open"));
 	assert.ok(!JSON.stringify(res.body).includes("sk-deep"));
 	assert.ok(!JSON.stringify(res.body).includes(COOKIE));
@@ -157,8 +156,8 @@ test("usage route can select the DeepSeek balance plan", async () => {
 	});
 	const res = fakeRes();
 	await handler(fakeRequest(), res);
-	assert.equal(res.body.plans.length, 1);
 	assert.equal(res.body.plans[0].id, "deepseek");
+	assert.deepEqual(res.body.display.ring[0], { planId: "deepseek", metric: "balance" });
 	assert.deepEqual(res.body.plans[0].windows, [{ key: "balance", kind: "amount", amount: 110, currency: "CNY", granted: 10, toppedUp: 100 }]);
 });
 
@@ -181,7 +180,7 @@ test("usage route prefers the signed-in DeepSeek account and skips the API key",
 	});
 	const res = fakeRes();
 	await handler(fakeRequest(), res);
-	assert.equal(res.body.plans.length, 1);
+	assert.deepEqual(res.body.display.ring[0], { planId: "deepseek", metric: "balance" });
 	const view = res.body.plans[0];
 	assert.equal(view.id, "deepseek");
 	assert.equal(view.status, "ok");
@@ -364,10 +363,12 @@ test("config route lists scoped plans, metrics and the saved selection", async (
 	assert.deepEqual(res.body.plans.map((plan) => plan.id), ["opencode-go", "deepseek"]);
 	assert.deepEqual(res.body.plans.find((plan) => plan.id === "opencode-go").metrics, ["rolling", "weekly", "monthly"]);
 	assert.deepEqual(res.body.plans.find((plan) => plan.id === "deepseek").metrics, ["balance"]);
-	assert.deepEqual(res.body.selected, {
-		plans: ["deepseek"],
-		ring: [{ planId: "deepseek", metric: "balance" }]
-	});
+	assert.deepEqual(res.body.selected.plans, ["deepseek"]);
+	assert.equal(res.body.selected.ringCount, 2);
+	assert.deepEqual(res.body.selected.ring, [
+		{ planId: "deepseek", metric: "balance" },
+		{ planId: "opencode-go", metric: "rolling" }
+	]);
 });
 
 test("config route saves a valid ordered metric list", async () => {
@@ -386,17 +387,15 @@ test("config route saves a valid ordered metric list", async () => {
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ planId: "opencode-go", windows: ["monthly", "rolling", "monthly", "bogus"] })
 	}), res);
-	assert.deepEqual(res.body, {
-		ok: true,
-		selected: {
-			plans: ["opencode-go"],
-			ring: [
-				{ planId: "opencode-go", metric: "rolling" },
-				{ planId: "opencode-go", metric: "weekly" }
-			]
-		}
-	});
-	assert.deepEqual(saved, res.body.selected);
+	assert.equal(res.body.ok, true);
+	assert.deepEqual(res.body.selected.plans, ["opencode-go"]);
+	assert.equal(res.body.selected.ringCount, 2);
+	assert.deepEqual(res.body.selected.ring, [
+		{ planId: "opencode-go", metric: "rolling" },
+		{ planId: "opencode-go", metric: "weekly" }
+	]);
+	assert.deepEqual(saved.plans, ["opencode-go"]);
+	assert.equal(saved.version, 2);
 });
 
 test("config route rejects a plan outside the model scope and an empty selection", async () => {
@@ -497,11 +496,12 @@ test("config route saves multiple plans and a separate ring selection", async ()
 			ring: [{ planId: "deepseek", metric: "balance", capacity: 200 }]
 		})
 	}), res);
-	assert.deepEqual(saved, {
-		plans: ["opencode-go", "deepseek"],
-		ring: [{ planId: "deepseek", metric: "balance", capacity: 200 }]
-	});
-	assert.deepEqual(res.body.selected, saved);
+	// A one-entry ring is a one-segment ring; the preset is stored under its own count.
+	assert.deepEqual(saved.plans, ["opencode-go", "deepseek"]);
+	assert.equal(saved.ringCount, 1);
+	assert.deepEqual(saved.rings["1"], [{ planId: "deepseek", metric: "balance", capacity: 200 }]);
+	assert.equal(res.body.selected.ringCount, 1);
+	assert.deepEqual(res.body.selected.ring, [{ planId: "deepseek", metric: "balance", capacity: 200 }]);
 });
 
 test("usage route reports no plans explicitly", async () => {
@@ -577,13 +577,13 @@ test("usage route probes an unsaved preview selection", async () => {
 
 test("previewDisplayState sanitizes the unsaved selection without injecting defaults", () => {
 	const plans = plansFor();
-	assert.deepEqual(previewDisplayState(plans, ["deepseek", "bogus"], ["deepseek::balance::200", "deepseek::bogus", "opencode-go::rolling"]), {
-		plans: ["deepseek"],
-		ring: [
-			{ planId: "deepseek", metric: "balance", capacity: 200 },
-			{ planId: "opencode-go", metric: "rolling" }
-		]
-	});
+	const preview = previewDisplayState(plans, ["deepseek", "bogus"], ["deepseek::balance::200", "deepseek::bogus", "opencode-go::rolling"]);
+	assert.deepEqual(preview.plans, ["deepseek"]);
+	assert.equal(preview.ringCount, 2);
+	assert.deepEqual(preview.ring, [
+		{ planId: "deepseek", metric: "balance", capacity: 200 },
+		{ planId: "opencode-go", metric: "rolling" }
+	]);
 	assert.equal(previewDisplayState(plans, [], []), undefined);
 });
 

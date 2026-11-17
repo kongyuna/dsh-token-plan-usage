@@ -1,7 +1,7 @@
 # Third-party notices
 
-`dsh-token-plan-usage` is an independent plugin. Its visual language (two-half
-ring, three-column usage rows, inline theme-token styling, reset-time
+`dsh-token-plan-usage` is an independent plugin. Its visual language (segmented ring,
+three-column usage rows, inline theme-token styling, reset-time
 formatting) and its usage probe/cache approach are derived from the usage
 panel added to `dsh-opencode-go-plus` by kongyuna:
 
