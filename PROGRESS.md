@@ -45,5 +45,5 @@
 - [x] 测试：181 pass / 0 fail（新增 `test/ring.test.js`，客户端几何与段数用例）。
 - [x] 线上：`/config` 与 `/usage` 对 1/2/3/4 段实测通过；侧栏截图确认 4 段显示为四段弧；越界值返回 400。
 - [x] 线上配置已恢复为原值（plans: opencode-go + deepseek；圆环 opencode rolling + monthly）。
-- [ ] 版本：`package.json` 当前为 1.0.2（来自工作区中已有的未提交改动，已随检查点提交 `9cab2a4`）。未擅自改为 0.5.0，也未打 v0.5.0 tag，待确认。
+- [x] 版本：按用户确认定为 **1.1.0**；先不推送、不打 tag。圆环 3/4 段视觉待 Demo 评审后再改。
 - [ ] 推送 GitHub：未推送，待确认。
