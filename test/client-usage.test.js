@@ -7,7 +7,7 @@ import { test } from "node:test";
 // rendered tree without a browser.
 const BUNDLE = new URL("../lib/client.js", import.meta.url);
 
-function loadBundle({ executeEffects = false, refNode = null } = {}) {
+function loadBundle({ executeEffects = false, refNode = null, hookState = null, runEffects = executeEffects } = {}) {
 	const source = readFileSync(BUNDLE, "utf8");
 	const entries = [];
 	const FRAGMENT = Symbol("Fragment");
@@ -24,9 +24,11 @@ function loadBundle({ executeEffects = false, refNode = null } = {}) {
 			case "react":
 				return {
 					Fragment: FRAGMENT,
-					useState: (initial) => [typeof initial === "function" ? initial() : initial, () => {}],
+					useState: hookState === null
+						? (initial) => [typeof initial === "function" ? initial() : initial, () => {}]
+						: hookState,
 					useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
-					useEffect: executeEffects ? (fn) => { fn(); } : () => {},
+					useEffect: runEffects ? (fn) => { fn(); } : () => {},
 					useRef: (initial) => ({ current: refNode ?? initial ?? null }),
 					useCallback: (fn) => fn,
 					createElement: () => null
@@ -48,6 +50,46 @@ function entities(mod, FRAGMENT) {
 	return { mod, FRAGMENT };
 }
 
+// A second instance whose useState records updates, so the config card's state
+// patches can be inspected without a browser. Created lazily per test so the
+// captured state never leaks between tests.
+function loadCapturingBundle({ runEffects = false } = {}) {
+	// One slot per hook, keyed by that hook's call order in a render pass, so a
+	// changed hook order never lets two hooks share or overwrite one value.
+	const slots = [];
+	let cursor = 0;
+	const renderStart = () => {
+		cursor = 0;
+	};
+	const useState = (initial) => {
+		const index = cursor;
+		cursor += 1;
+		if (slots[index] === undefined) slots[index] = typeof initial === "function" ? initial() : initial;
+		const set = (next) => {
+			const candidate = typeof next === "function" ? next(slots[index]) : next;
+			// The card's own load() may answer with an error state while the bundle
+			// has no host route; keep the seeded value so a swap can be inspected.
+			if (candidate === null || candidate === undefined) return;
+			slots[index] = candidate;
+		};
+		return [slots[index], set];
+	};
+	// Effects are skipped: the card loads from the host on mount, which would
+	// replace the seeded state with a loading placeholder.
+	const loaded = loadBundle({ runEffects, hookState: useState });
+	return {
+		mod: loaded.mod,
+		FRAGMENT: loaded.FRAGMENT,
+		renderStart,
+		reset: () => {
+			slots.length = 0;
+			cursor = 0;
+		},
+		// The card's data state is its first useState; that is the one under test.
+		getState: () => slots[0]
+	};
+}
+
 const { mod, FRAGMENT } = loadBundle();
 
 function translator(dict) {
@@ -60,22 +102,22 @@ function translator(dict) {
 const tr = translator(mod.dictionaries.zh);
 const trEn = translator(mod.dictionaries.en);
 
-function walk(node, visit) {
+function walk(node, visit, fragment = FRAGMENT) {
 	if (Array.isArray(node)) {
 		for (const child of node) walk(child, visit);
 		return;
 	}
 	if (node === null || typeof node !== "object") return;
 	if (typeof node.type === "function") {
-		walk(node.type(node.props), visit);
+		walk(node.type(node.props), visit, fragment);
 		return;
 	}
-	if (node.type === FRAGMENT) {
-		walk(node.props.children, visit);
+	if (node.type === fragment) {
+		walk(node.props.children, visit, fragment);
 		return;
 	}
 	visit(node);
-	walk(node.props?.children, visit);
+	walk(node.props?.children, visit, fragment);
 }
 
 function textsOf(tree) {
@@ -87,11 +129,11 @@ function textsOf(tree) {
 	return texts;
 }
 
-function nodesWhere(tree, predicate) {
+function nodesWhere(tree, predicate, fragment = FRAGMENT) {
 	const found = [];
 	walk(tree, (node) => {
 		if (predicate(node)) found.push(node);
-	});
+	}, fragment);
 	return found;
 }
 
@@ -342,7 +384,7 @@ test("display config card renders multi-select plans, metrics and the icon choic
 		initialPreview: { status: "ready", plans: [OPENCODE, DEEPSEEK] }
 	});
 	const texts = textsOf(tree);
-	for (const expected of ["显示内容", "显示套餐（多选）", "OpenCode Go", "DeepSeek", "圆环显示（单独设置）", "第 1 段", "第 2 段", "保存", "示例效果"]) {
+	for (const expected of ["显示内容", "显示套餐（多选）", "OpenCode Go", "DeepSeek", "圆环显示（单独设置）", "外环", "内环", "保存", "示例效果"]) {
 		assert.ok(texts.includes(expected), `missing ${expected}; got ${texts.join(" | ")}`);
 	}
 	assert.ok(texts.some((text) => text.includes("5 小时")));
@@ -425,14 +467,16 @@ test("previewURL encodes the unsaved selection for a one-shot probe", () => {
 	assert.equal(parsed.searchParams.get("ring"), "deepseek::balance::200,opencode-go::rolling");
 });
 
-test("footer ring renders a currency glyph for a balance-only ring slot", () => {
+test("a balance-only ring slot shows its label without a currency glyph", () => {
 	const store = fakeStore({
 		plans: [DEEPSEEK],
-		display: { plans: [{ id: "deepseek", windows: ["balance"] }], ring: [{ planId: "deepseek", metric: "balance" }] },
+		display: { plans: ["deepseek"], ringCount: 1, ring: [{ planId: "deepseek", metric: "balance" }] },
 		status: "ok"
 	});
 	const tree = mod.usageFooterAction({ store, t: tr });
-	assert.ok(textsOf(tree).includes("¥"));
+	assert.ok(!textsOf(tree).includes("¥"));
+	const button = nodesWhere(tree, (node) => node.type === "button")[0];
+	assert.match(button.props["aria-label"], /余额/);
 });
 
 test("display config card renders its loading shell", () => {
@@ -586,27 +630,60 @@ const THREE_SLOTS = [
 ];
 const FOUR_SLOTS = [...THREE_SLOTS, { planId: "deepseek", metric: "balance", capacity: 200 }];
 
-test("ringArcPaths keeps the original two-segment halves exactly", () => {
-	assert.deepEqual(mod.usageFormat.ringArcPaths(2), [mod.usageFormat.RING_UP, mod.usageFormat.RING_DOWN]);
-});
+const SMALL_SPEC = {
+	1: [{ x: 14, y: 14, r: 11, w: 3.4 }],
+	2: [{ x: 14, y: 14, r: 11.1, w: 2.8 }, { x: 14, y: 14, r: 6.6, w: 2.8 }],
+	3: [{ x: 14, y: 14, r: 11.15, w: 2.25 }, { x: 14, y: 14, r: 7.3, w: 2.2 }, { x: 14, y: 14, r: 3.55, w: 2.0 }],
+	4: [{ x: 7.5, y: 7.5, r: 4.55, w: 2.05 }, { x: 20.5, y: 7.5, r: 4.55, w: 2.05 }, { x: 7.5, y: 20.5, r: 4.55, w: 2.05 }, { x: 20.5, y: 20.5, r: 4.55, w: 2.05 }]
+};
+const LARGE_SPEC = {
+	1: [{ x: 90, y: 90, r: 67, w: 14 }],
+	2: [{ x: 90, y: 90, r: 67, w: 13 }, { x: 90, y: 90, r: 41, w: 13 }],
+	3: [{ x: 90, y: 90, r: 68, w: 11 }, { x: 90, y: 90, r: 45, w: 10 }, { x: 90, y: 90, r: 22, w: 9.5 }],
+	4: [{ x: 55, y: 55, r: 23.5, w: 9.5 }, { x: 125, y: 55, r: 23.5, w: 9.5 }, { x: 55, y: 125, r: 23.5, w: 9.5 }, { x: 125, y: 125, r: 23.5, w: 9.5 }]
+};
 
-test("ringArcPaths yields one path per segment for 1 to 4 segments", () => {
+test("ringSpec matches the reference geometry for every count (small)", () => {
 	for (const count of [1, 2, 3, 4]) {
-		assert.equal(mod.usageFormat.ringArcPaths(count).length, count, `count ${count}`);
+		assert.deepEqual(
+			mod.usageFormat.ringSpec(count, false).map(({ x, y, r, w }) => ({ x, y, r, w })),
+			SMALL_SPEC[count],
+			`count ${count}`
+		);
 	}
-	const [full] = mod.usageFormat.ringArcPaths(1);
-	assert.match(full, /^M14 3\.5 A10\.5 10\.5 0 1 1 14 24\.5 A10\.5 10\.5 0 1 1 14 3\.5$/);
 });
 
-test("three and four segments are evenly spaced arcs with fixed gaps", () => {
-	for (const count of [3, 4]) {
-		for (const path of mod.usageFormat.ringArcPaths(count)) {
-			assert.match(path, /^M[\d.-]+ [\d.-]+ A10\.5 10\.5 0 [01] 1 [\d.-]+ [\d.-]+$/, path);
-		}
+test("ringSpec matches the reference geometry for every count (large)", () => {
+	for (const count of [1, 2, 3, 4]) {
+		assert.deepEqual(
+			mod.usageFormat.ringSpec(count, true).map(({ x, y, r, w }) => ({ x, y, r, w })),
+			LARGE_SPEC[count],
+			`count ${count}`
+		);
 	}
-	// The first arc starts left of centre, so it is centred on the top of the ring.
-	const [first] = mod.usageFormat.ringArcPaths(3);
-	assert.ok(Number(first.match(/^M([\d.-]+) /)[1]) < 14);
+});
+
+test("one to three rings are concentric; four use the 2x2 corners in label order", () => {
+	for (const count of [1, 2, 3]) {
+		const centers = mod.usageFormat.ringSpec(count, false).map(({ x, y }) => `${x},${y}`);
+		assert.deepEqual(new Set(centers), new Set(["14,14"]), `count ${count}`);
+	}
+	// Slot order is 左上, 右上, 左下, 右下.
+	assert.deepEqual(mod.usageFormat.ringSpec(4, false).map(({ x, y }) => [x, y]), [[7.5, 7.5], [20.5, 7.5], [7.5, 20.5], [20.5, 20.5]]);
+	// The rings shrink outward-in so the outermost ring is slot 0.
+	const radii = mod.usageFormat.ringSpec(3, false).map(({ r }) => r);
+	assert.deepEqual(radii, [...radii].sort((a, b) => b - a));
+});
+
+test("slot labels follow the reference for each count and locale", () => {
+	assert.deepEqual(mod.usageFormat.ringSlotLabels(1, tr), ["圆环"]);
+	assert.deepEqual(mod.usageFormat.ringSlotLabels(2, tr), ["外环", "内环"]);
+	assert.deepEqual(mod.usageFormat.ringSlotLabels(3, tr), ["外环", "中环", "内环"]);
+	assert.deepEqual(mod.usageFormat.ringSlotLabels(4, tr), ["左上", "右上", "左下", "右下"]);
+	assert.deepEqual(mod.usageFormat.ringSlotLabels(1, trEn), ["Ring"]);
+	assert.deepEqual(mod.usageFormat.ringSlotLabels(2, trEn), ["Outer", "Inner"]);
+	assert.deepEqual(mod.usageFormat.ringSlotLabels(3, trEn), ["Outer", "Middle", "Inner"]);
+	assert.deepEqual(mod.usageFormat.ringSlotLabels(4, trEn), ["Top left", "Top right", "Bottom left", "Bottom right"]);
 });
 
 test("summarize returns one arc per segment and keeps missing positions empty", () => {
@@ -634,16 +711,66 @@ test("summarize handles four segments with a balance ratio in the last slot", ()
 	assert.equal(onlyAmount.hasArc, false);
 });
 
-test("the footer ring draws one value arc per configured segment", () => {
+test("every ring slot with a ratio draws a track, a hit area and a progress circle", () => {
 	for (const count of [1, 3, 4]) {
 		const slots = FOUR_SLOTS.slice(0, count);
 		const store = fakeStore({ plans: [OPENCODE, DEEPSEEK], display: { plans: ["opencode-go"], ringCount: count, ring: slots }, status: "ok" });
 		const tree = mod.usageFooterAction({ store, t: tr });
 		const ring = nodesWhere(tree, (node) => node.props?.["data-tpu"] === "ring")[0];
-		// Each segment draws its own path geometry; the centre mark adds none.
-		const drawn = new Set(nodesWhere(ring, (node) => node.type === "path").map((node) => node.props.d));
-		assert.equal(drawn.size, count, `count ${count}`);
+		const shapes = nodesWhere(ring, (node) => node.type === "circle");
+		const specs = mod.usageFormat.ringSpec(count, false);
+		// Each slot: a track, a hit area, plus a progress circle when it has a ratio.
+		assert.equal(shapes.length, specs.length * 3, `count ${count}`);
+		const hits = shapes.filter((node) => node.props.stroke === "transparent");
+		assert.equal(hits.length, specs.length);
+		for (const hit of hits) {
+			// Concentric slots share a centre, so identify those by hit width;
+			// the 2×2 slots share a width, so identify those by centre.
+			const spec = count === 4
+				? specs.find((item) => item.x === hit.props.cx && item.y === hit.props.cy)
+				: specs.find((item) => Math.abs(hit.props.strokeWidth - (item.w + 12)) < 1e-9);
+			assert.ok(spec !== undefined, `count ${count}: no spec for this hit`);
+			assert.ok(Math.abs(hit.props.strokeWidth - (spec.w + 12)) < 1e-9);
+			assert.equal(typeof hit.props.onMouseEnter, "function");
+		}
+		// Progress circles start at 12 o'clock and their dash length is proportional
+		// to the slot's remaining ratio over that circle's own circumference.
+		const fills = shapes.filter((node) => typeof node.props.strokeDasharray === "string");
+		assert.equal(fills.length, specs.length, `count ${count}: one progress circle per ratio slot`);
+		for (const fill of fills) {
+			assert.match(fill.props.transform, /^rotate\(-90 /);
+			const [dash, circumference] = fill.props.strokeDasharray.split(" ").map(Number);
+			const arc = mod.usageFormat.summarize([OPENCODE, DEEPSEEK], slots).arcs;
+			// Compare in arc length: the dash is rounded to two decimals, the
+			// circumference carries its own rounding.
+			assert.ok(
+				arc.some((entry) => entry.hasArc === true && Math.abs((entry.remaining * circumference) / 100 - dash) < 0.01),
+				`count ${count}: dash ${dash} on ${circumference} matches no slot ratio`
+			);
+		}
 	}
+});
+
+test("a balance slot without a full amount draws only its track", () => {
+	const noCapacity = [{ planId: "deepseek", metric: "balance" }];
+	const store = fakeStore({ plans: [DEEPSEEK], display: { plans: ["deepseek"], ringCount: 1, ring: noCapacity }, status: "ok" });
+	const tree = mod.usageFooterAction({ store, t: tr });
+	const ring = nodesWhere(tree, (node) => node.props?.["data-tpu"] === "ring")[0];
+	const circles = nodesWhere(ring, (node) => node.type === "circle");
+	// track + hit area only: no progress circle
+	assert.equal(circles.length, 2);
+	const withCapacity = [{ planId: "deepseek", metric: "balance", capacity: 200 }];
+	const store2 = fakeStore({ plans: [DEEPSEEK], display: { plans: ["deepseek"], ringCount: 1, ring: withCapacity }, status: "ok" });
+	const tree2 = mod.usageFooterAction({ store: store2, t: tr });
+	const ring2 = nodesWhere(tree2, (node) => node.props?.["data-tpu"] === "ring")[0];
+	assert.equal(nodesWhere(ring2, (node) => node.type === "circle").length, 3);
+});
+
+test("the ring has no centre glyph any more", () => {
+	const store = fakeStore({ plans: [DEEPSEEK], display: { plans: ["deepseek"], ringCount: 1, ring: [{ planId: "deepseek", metric: "balance" }] }, status: "ok" });
+	const tree = mod.usageFooterAction({ store, t: tr });
+	const ring = nodesWhere(tree, (node) => node.props?.["data-tpu"] === "ring")[0];
+	assert.equal(nodesWhere(ring, (node) => node.type === "text").length, 0);
 });
 
 test("the config card shows one row per segment and disables counts beyond the pool", () => {
@@ -664,10 +791,333 @@ test("the config card shows one row per segment and disables counts beyond the p
 		initialPreview: { status: "empty", plans: [] }
 	});
 	const texts = textsOf(tree);
-	assert.ok(texts.includes("第 1 段") && texts.includes("第 3 段"));
-	assert.ok(!texts.includes("第 4 段"));
+	// Three slots name 外环 / 中环 / 内环, never a fourth row.
+	assert.ok(texts.includes("外环") && texts.includes("中环") && texts.includes("内环"));
 	const four = nodesWhere(tree, (node) => node.type === "button" && node.props.children === "4")[0];
 	assert.equal(four.props.disabled, true);
 	const three = nodesWhere(tree, (node) => node.type === "button" && node.props.children === "3")[0];
 	assert.equal(three.props["aria-pressed"], "true");
+	// Duplicate metrics are swapped, not disabled.
+	const options = nodesWhere(tree, (node) => node.type === "option");
+	assert.ok(options.every((node) => node.props.disabled === undefined));
+});
+
+// ── reset labels, slot badges, swap ───────────────────────────────────────
+
+test("a rate-limited window shows when it resets instead of only 已达限额", () => {
+	// PlanSection reads the wall clock, so the reset must sit in the future.
+	const resetsAt = new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString();
+	const plan = {
+		...OPENCODE,
+		windows: [{ key: "weekly", kind: "percent", status: "rate-limited", usedPercent: 100, resetsAt }]
+	};
+	const tree = mod.planSection({ plan, t: tr, localeTag: "zh-CN", store: fakeStore(), first: true });
+	const texts = textsOf(tree);
+	assert.ok(!texts.includes("已达限额"), "a usable reset instant must replace 已达限额");
+	// The reset column prints the formatted reset instant, not a placeholder.
+	const expected = mod.usageFormat.formatResetValue(resetsAt, Date.now(), "zh-CN", tr);
+	assert.notEqual(expected, "—");
+	assert.ok(expected !== null && expected.length > 0);
+	assert.ok(texts.includes(expected), `expected the reset wording ${expected}; got ${texts.join(" | ")}`);
+	const cells = nodesWhere(tree, (node) => node.props?.role === "cell");
+	const resetCell = cells.find((node) => node.props?.children === expected);
+	assert.ok(resetCell !== undefined, "the reset cell carries the formatted instant");
+	assert.equal(typeof resetCell.props.title, "string", "the exact instant stays in the tooltip");
+});
+
+test("a rate-limited window without a usable reset instant falls back to 已达限额", () => {
+	const plan = {
+		...OPENCODE,
+		windows: [
+			{ key: "weekly", kind: "percent", status: "rate-limited", usedPercent: 100 },
+			{ key: "monthly", kind: "percent", status: "rate-limited", usedPercent: 100, resetsAt: "not a date" }
+		]
+	};
+	const tree = mod.planSection({ plan, t: tr, localeTag: "zh-CN", store: fakeStore(), first: true });
+	const texts = textsOf(tree);
+	assert.equal(texts.filter((text) => text === "已达限额").length, 2);
+});
+
+test("a window resetting within a day shows the clock time, expired keeps 套餐已过期", () => {
+	const soon = new Date(Date.now() + 90 * 60 * 1000).toISOString();
+	const plan = {
+		...OPENCODE,
+		windows: [
+			{ key: "rolling", kind: "percent", status: "rate-limited", usedPercent: 100, resetsAt: soon },
+			{ key: "monthly", kind: "percent", status: "expired", usedPercent: 10, resetsAt: soon }
+		]
+	};
+	const tree = mod.planSection({ plan, t: tr, localeTag: "zh-CN", store: fakeStore(), first: true });
+	const texts = textsOf(tree);
+	assert.ok(texts.includes("套餐已过期"));
+	assert.ok(!texts.includes("已达限额"));
+	assert.ok(texts.some((text) => /\d{1,2}:\d{2}/.test(text)), `expected a clock time; got ${texts.join(" | ")}`);
+});
+
+// A badge is the 14px circular chip that marks a ring position.
+const isRingBadge = (node) => node.type === "span" && node.props?.style?.width === 14 && node.props?.style?.height === 14 && node.props?.style?.borderRadius === 7;
+
+test("card rows carry a numbered badge only when the metric is on the ring", () => {
+	const store = fakeStore({
+		plans: [OPENCODE, DEEPSEEK],
+		display: { plans: ["opencode-go", "deepseek"], ringCount: 2, ring: [
+			{ planId: "opencode-go", metric: "monthly" },
+			{ planId: "deepseek", metric: "balance" }
+		] },
+		open: true,
+		anchor: { left: 20, bottom: 120 },
+		status: "ok"
+	});
+	const tree = mod.usageCardLayer({ store, t: tr, getLocale: () => "zh-CN" });
+	const badges = nodesWhere(tree, isRingBadge);
+	// Three OpenCode windows plus DeepSeek balance, but only two are on the ring.
+	assert.equal(badges.length, 2, `expected 2 badges, got ${badges.length}`);
+	const labels = badges.map((node) => node.props["aria-label"]);
+	// Each badge names its ring position, so screen readers get it without hover.
+	assert.deepEqual(labels, ["圆环第 1 位：每月", "圆环第 2 位：余额"]);
+	for (const badge of badges) {
+		assert.equal(badge.props["aria-hidden"], undefined, "the badge is announced, not hidden");
+		const printed = nodesWhere(badge, (node) => typeof node.props?.children === "string");
+		assert.equal(printed.length, 1);
+		assert.equal(printed[0].props["aria-hidden"], "true", "only the digit itself is decorative");
+	}
+});
+
+test("ring badges follow the ring order, not the card row order", () => {
+	// The card lists OpenCode first, but the ring puts DeepSeek balance in slot 1.
+	const store = fakeStore({
+		plans: [OPENCODE, DEEPSEEK],
+		display: { plans: ["opencode-go", "deepseek"], ringCount: 2, ring: [
+			{ planId: "deepseek", metric: "balance" },
+			{ planId: "opencode-go", metric: "rolling" }
+		] },
+		open: true,
+		anchor: { left: 20, bottom: 120 },
+		status: "ok"
+	});
+	const tree = mod.usageCardLayer({ store, t: tr, getLocale: () => "zh-CN" });
+	// Badges appear in card row order, but each carries its ring position.
+	const labels = nodesWhere(tree, isRingBadge).map((node) => node.props["aria-label"]);
+	assert.deepEqual(labels, ["圆环第 2 位：5 小时", "圆环第 1 位：余额"]);
+	// The balance row is rendered after the OpenCode rows yet carries badge 1.
+	const texts = textsOf(tree);
+	assert.ok(texts.indexOf("5 小时") < texts.lastIndexOf("余额"));
+});
+
+test("each config row renders its own mini glyph and a full-amount field for a balance", () => {
+	const tree = mod.displayConfigCard({
+		t: tr,
+		store: fakeStore({}),
+		initialData: {
+			status: "ready",
+			error: null,
+			plans: [
+				{ id: "opencode-go", kind: "opencode-go", label: "OpenCode Go", metrics: ["rolling", "weekly", "monthly"] },
+				{ id: "deepseek", kind: "deepseek-balance", label: "DeepSeek", metrics: ["balance"] }
+			],
+			selectedPlans: ["opencode-go", "deepseek"],
+			ringCount: 2,
+			ringLimit: 4,
+			rings: { 2: [{ planId: "opencode-go", metric: "rolling" }, { planId: "deepseek", metric: "balance", capacity: 200 }] }
+		},
+		initialPreview: { status: "empty", plans: [] }
+	});
+	// One 28px mini glyph per slot.
+	const glyphs = nodesWhere(tree, (node) => node.type === "svg" && node.props?.width === 28);
+	assert.equal(glyphs.length, 2);
+	for (const glyph of glyphs) assert.equal(nodesWhere(glyph, (node) => node.type === "circle").length >= 2, true);
+	// Only the balance slot offers a full-amount field, prefilled from the config.
+	const inputs = nodesWhere(tree, (node) => node.type === "input" && node.props?.type === "number");
+	assert.equal(inputs.length, 1);
+	assert.equal(inputs[0].props.value, 200);
+	assert.equal(inputs[0].props["aria-label"], "满额");
+});
+
+test("choosing a metric another slot already uses swaps the two slots", () => {
+	// Duplicates swap rather than being rejected: the two slots trade metrics.
+	const capturing = loadCapturingBundle();
+	const t = translator(capturing.mod.dictionaries.zh);
+	const plans = [
+		{ id: "opencode-go", kind: "opencode-go", label: "OpenCode Go", metrics: ["rolling", "weekly", "monthly"] },
+		{ id: "deepseek", kind: "deepseek-balance", label: "DeepSeek", metrics: ["balance"] }
+	];
+	const slots = [
+		{ planId: "opencode-go", metric: "rolling" },
+		{ planId: "opencode-go", metric: "weekly" },
+		{ planId: "opencode-go", metric: "monthly" }
+	];
+	const tree = capturing.mod.displayConfigCard({
+		t,
+		store: fakeStore({}),
+		initialData: {
+			status: "ready",
+			error: null,
+			plans,
+			selectedPlans: ["opencode-go"],
+			ringCount: 3,
+			ringLimit: 3,
+			rings: { 3: slots.map((slot) => ({ ...slot })) }
+		},
+		initialPreview: { status: "empty", plans: [] }
+	});
+	const selects = nodesWhere(tree, (node) => node.type === "select", capturing.FRAGMENT);
+	assert.equal(selects.length, 3);
+	assert.ok(nodesWhere(tree, (node) => node.type === "option", capturing.FRAGMENT).every((node) => node.props.disabled === undefined));
+	// Slot 0 picks the metric slot 1 already shows, so the two trade metrics.
+	selects[0].props.onChange({ target: { value: "opencode-go::weekly" } });
+	const data = capturing.getState();
+	// Guard against hook reordering: the captured slot must be the card's data state.
+	assert.equal(data.status, "ready");
+	assert.deepEqual(Object.keys(data).sort(), ["error", "plans", "ringCount", "ringLimit", "rings", "selectedPlans", "status"]);
+	assert.deepEqual(data.rings["3"].map((slot) => slot.metric), ["weekly", "rolling", "monthly"]);
+
+	// A balance swapped into another slot keeps its full amount.
+	const again = loadCapturingBundle();
+	const tree2 = again.mod.displayConfigCard({
+		t: translator(again.mod.dictionaries.zh),
+		store: fakeStore({}),
+		initialData: {
+			status: "ready",
+			error: null,
+			plans,
+			selectedPlans: ["opencode-go", "deepseek"],
+			ringCount: 2,
+			ringLimit: 4,
+			rings: { 2: [{ planId: "opencode-go", metric: "rolling" }, { planId: "deepseek", metric: "balance", capacity: 200 }] }
+		},
+		initialPreview: { status: "empty", plans: [] }
+	});
+	const selects2 = nodesWhere(tree2, (node) => node.type === "select", again.FRAGMENT);
+	selects2[0].props.onChange({ target: { value: "deepseek::balance" } });
+	assert.deepEqual(
+		again.getState().rings["2"].map((slot) => `${slot.planId}:${slot.metric}:${slot.capacity ?? "-"}`),
+		["deepseek:balance:200", "opencode-go:rolling:-"]
+	);
+});
+
+// ── mini glyph, fallback probe, hover slot name ───────────────────────────
+
+test("the mini glyph draws every slot's progress, focus bright and the rest dim", () => {
+	const glyph = mod.ringGlyph({ count: 2, index: 0, fills: [80, 12] });
+	const circles = nodesWhere(glyph, (node) => node.type === "circle");
+	// Two tracks and two progress circles: every slot shows its own ratio.
+	const tracks = circles.filter((node) => node.props.strokeDasharray === undefined);
+	const fills = circles.filter((node) => typeof node.props.strokeDasharray === "string");
+	assert.equal(tracks.length, 2);
+	assert.equal(fills.length, 2);
+	// Slot 0 is focused: its track and arc are bright; slot 1 is dimmed.
+	assert.deepEqual(tracks.map((node) => node.props.strokeOpacity), [0.16, 0.1]);
+	assert.deepEqual(fills.map((node) => node.props.strokeOpacity), [0.95, 0.45]);
+	// Each dash is that slot's own ratio, in order.
+	const expected = [80, 12];
+	for (const [index, fill] of fills.entries()) {
+		const [dash, circumference] = fill.props.strokeDasharray.split(" ").map(Number);
+		assert.ok(Math.abs((dash / circumference) * 100 - expected[index]) < 0.1, `slot ${index}: ${dash}/${circumference}`);
+	}
+});
+
+test("a slot without a ratio draws a track only while its neighbour keeps its arc", () => {
+	const glyph = mod.ringGlyph({ count: 2, index: 1, fills: [80, null] });
+	const circles = nodesWhere(glyph, (node) => node.type === "circle");
+	// One track per slot, and an arc only for the slot that has a ratio.
+	assert.equal(circles.length, 3);
+	const arcs = circles.filter((node) => typeof node.props.strokeDasharray === "string");
+	assert.equal(arcs.length, 1);
+	assert.equal(arcs[0].props.r, mod.usageFormat.ringSpec(2, false)[0].r);
+});
+
+test("the config load reads the cached usage snapshot without forcing a refresh, and feeds the glyph fallback", async () => {
+	const capturing = loadCapturingBundle({ runEffects: true });
+	const calls = [];
+	const ring = [{ planId: "opencode-go", metric: "rolling" }, { planId: "deepseek", metric: "balance", capacity: 200 }];
+	const fetchStub = async (url) => {
+		calls.push(String(url));
+		const isConfig = String(url).startsWith("/dsh-token-plan-usage/config");
+		return {
+			ok: true,
+			status: 200,
+			json: async () => (isConfig
+				? {
+					ok: true,
+					ringLimit: 4,
+					plans: [
+						{ id: "opencode-go", kind: "opencode-go", label: "OpenCode Go", metrics: ["rolling", "weekly", "monthly"] },
+						{ id: "deepseek", kind: "deepseek-balance", label: "DeepSeek", metrics: ["balance"] }
+					],
+					selected: { plans: ["opencode-go"], ringCount: 2, ring, rings: { 2: ring } }
+				}
+				// The full probe carries every plan, including the unchecked DeepSeek.
+				: { ok: true, plans: [OPENCODE, DEEPSEEK], display: { ring } })
+		};
+	};
+	const original = globalThis.fetch;
+	globalThis.fetch = fetchStub;
+	let tree;
+	try {
+		tree = capturing.mod.displayConfigCard({
+			t: translator(capturing.mod.dictionaries.zh),
+			store: fakeStore({}),
+			initialData: null,
+			initialPreview: { status: "empty", plans: [] }
+		});
+	} finally {
+		globalThis.fetch = original;
+	}
+	const usageCalls = calls.filter((url) => String(url).startsWith("/dsh-token-plan-usage/usage"));
+	assert.equal(usageCalls.length, 1);
+	const probe = usageCalls[0];
+	assert.ok(!probe.includes("refresh=1"), `the load probe must use the cache: ${probe}`);
+	// The load probe must not force a refresh; only the draft preview may.
+	assert.ok(usageCalls.every((url) => !url.includes("refresh=1")), usageCalls.join(" | "));
+	// The card rendered from the config answer (the component itself was invoked,
+	// so re-render it once the probe has landed).
+	const rendered = capturing.mod.displayConfigCard({
+		t: translator(capturing.mod.dictionaries.zh),
+		store: fakeStore({}),
+		initialData: {
+			status: "ready",
+			error: null,
+			plans: [
+				{ id: "opencode-go", kind: "opencode-go", label: "OpenCode Go", metrics: ["rolling", "weekly", "monthly"] },
+				{ id: "deepseek", kind: "deepseek-balance", label: "DeepSeek", metrics: ["balance"] }
+			],
+			selectedPlans: ["opencode-go"],
+			ringCount: 2,
+			ringLimit: 4,
+			rings: { 2: ring }
+		},
+		initialPreview: { status: "empty", plans: [] }
+	});
+	const glyphs = nodesWhere(rendered, (node) => node.type === "svg" && node.props?.width === 28);
+	assert.equal(glyphs.length, 2);
+});
+
+test("slot ratios merge per slot so an unchecked ring plan still gets a reading", () => {
+	const ring = [{ planId: "opencode-go", metric: "rolling" }, { planId: "deepseek", metric: "balance", capacity: 200 }];
+	// The preview only probed the checked plan: slot 1 has no ratio there.
+	const previewSummary = mod.usageFormat.summarize([OPENCODE], ring);
+	assert.equal(previewSummary.arcs[0].hasArc, true);
+	assert.equal(previewSummary.arcs[1].hasArc, false);
+	// The full probe includes the unchecked DeepSeek balance (110 / 200 = 55%).
+	const merged = mod.mergedSlotFills(previewSummary, [OPENCODE, DEEPSEEK], ring);
+	assert.equal(merged.length, 2);
+	assert.equal(merged[0], 80, "the checked slot keeps the preview reading");
+	assert.ok(Math.abs(merged[1] - 55) < 0.001, `the unchecked slot falls back to the probe, got ${merged[1]}`);
+	// With no probe at all the slot stays empty rather than inventing a ratio.
+	assert.deepEqual(mod.mergedSlotFills(previewSummary, [], ring), [80, null]);
+});
+
+test("the hover tooltip names the slot as well as the metric", () => {
+	const tips = [];
+	const store = fakeStore({ plans: [OPENCODE], display: { plans: ["opencode-go"], ringCount: 2, ring: [{ planId: "opencode-go", metric: "rolling" }, { planId: "opencode-go", metric: "weekly" }] }, status: "ok" });
+	store.setTip = (tip) => tips.push(tip);
+	const tree = mod.usageFooterAction({ store, t: tr });
+	const hits = nodesWhere(tree, (node) => node.type === "circle" && node.props?.stroke === "transparent");
+	assert.equal(hits.length, 2);
+	hits[0].props.onMouseEnter({ currentTarget: { getBoundingClientRect: () => ({ left: 10, top: 100 }) } });
+	const tip = tips[tips.length - 1];
+	assert.ok(tip !== null && tip !== undefined);
+	assert.match(tip.text, /外环/);
+	assert.match(tip.text, /5 小时/);
+	assert.match(tip.text, /剩余 80%/);
 });
