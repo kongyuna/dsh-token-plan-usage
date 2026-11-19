@@ -309,9 +309,12 @@ test("summarize marks a balance-only set as having no percent", () => {
 	assert.equal(summary.arcs.length, 1);
 });
 
-test("summaryText names the two arcs", () => {
-	assert.match(mod.usageFormat.summaryText(mod.usageFormat.summarize([OPENCODE]), tr), /5h 80%/);
-	assert.match(mod.usageFormat.summaryText(mod.usageFormat.summarize([OPENCODE]), tr), /周 12%/);
+test("summaryText is led by the ring slot name in ring order", () => {
+	const text = mod.usageFormat.summaryText(mod.usageFormat.summarize([OPENCODE]), tr);
+	// One item per ring slot, slot name first, in ring order (外环 then 内环).
+	assert.ok(text.startsWith("外环 · 5 小时 剩余 80%"), text);
+	assert.ok(text.endsWith("内环 · 每周 剩余 12%"), text);
+	assert.ok(!text.includes("OpenCode Go"), "a single-plan ring does not repeat the plan name");
 });
 
 // ── anchors / visibility ──────────────────────────────────────────────────
@@ -492,7 +495,8 @@ test("footer action renders a labeled ring with the right expanded state", () =>
 	const buttons = nodesWhere(tree, (node) => node.type === "button");
 	assert.equal(buttons.length, 1);
 	assert.match(buttons[0].props["aria-label"], /Token 用量/);
-	assert.match(buttons[0].props["aria-label"], /5h 80%/);
+	assert.match(buttons[0].props["aria-label"], /外环 · 5 小时 剩余 80%/);
+	assert.equal(buttons[0].props.title, undefined, "no native tooltip: the styled tip is the only one");
 	assert.equal(buttons[0].props["aria-expanded"], "false");
 	assert.equal(nodesWhere(tree, (node) => node.props?.["data-tpu"] === "ring").length, 1);
 });
@@ -613,12 +617,12 @@ test("card shows last-good rows while a plan is failing", () => {
 });
 
 test("card is absent when closed but still renders a hover tip", () => {
-	const store = fakeStore({ plans: [OPENCODE], open: false, tip: { arc: "top", text: "OpenCode Go · 5 小时 剩余 80%", left: 10, bottom: 40 } });
+	const store = fakeStore({ plans: [OPENCODE], open: false, tip: { text: "外环 · 5 小时 剩余 80%", left: 10, bottom: 40 } });
 	const tree = mod.usageCardLayer({ store, t: tr, getLocale: () => "zh-CN" });
 	assert.equal(nodesWhere(tree, (node) => node.props?.["data-tpu"] === "card").length, 0);
 	const tips = nodesWhere(tree, (node) => node.props?.["data-tpu"] === "tip");
 	assert.equal(tips.length, 1);
-	assert.equal(tips[0].props.children, "OpenCode Go · 5 小时 剩余 80%");
+	assert.equal(tips[0].props.children, "外环 · 5 小时 剩余 80%");
 });
 
 // ── ring segments (1–4) ───────────────────────────────────────────────────
@@ -855,9 +859,9 @@ test("a window resetting within a day shows the clock time, expired keeps 套餐
 });
 
 // A badge is the 14px circular chip that marks a ring position.
-const isRingBadge = (node) => node.type === "span" && node.props?.style?.width === 14 && node.props?.style?.height === 14 && node.props?.style?.borderRadius === 7;
+const isSlotTag = (node) => node.type === "span" && node.props?.style?.height === 15 && node.props?.style?.borderRadius === 4 && node.props?.style?.fontSize === 10;
 
-test("card rows carry a numbered badge only when the metric is on the ring", () => {
+test("card rows carry a slot-name tag after the metric name only when the metric is on the ring", () => {
 	const store = fakeStore({
 		plans: [OPENCODE, DEEPSEEK],
 		display: { plans: ["opencode-go", "deepseek"], ringCount: 2, ring: [
@@ -869,21 +873,22 @@ test("card rows carry a numbered badge only when the metric is on the ring", () 
 		status: "ok"
 	});
 	const tree = mod.usageCardLayer({ store, t: tr, getLocale: () => "zh-CN" });
-	const badges = nodesWhere(tree, isRingBadge);
+	const tags = nodesWhere(tree, isSlotTag);
 	// Three OpenCode windows plus DeepSeek balance, but only two are on the ring.
-	assert.equal(badges.length, 2, `expected 2 badges, got ${badges.length}`);
-	const labels = badges.map((node) => node.props["aria-label"]);
-	// Each badge names its ring position, so screen readers get it without hover.
-	assert.deepEqual(labels, ["圆环第 1 位：每月", "圆环第 2 位：余额"]);
-	for (const badge of badges) {
-		assert.equal(badge.props["aria-hidden"], undefined, "the badge is announced, not hidden");
-		const printed = nodesWhere(badge, (node) => typeof node.props?.children === "string");
-		assert.equal(printed.length, 1);
-		assert.equal(printed[0].props["aria-hidden"], "true", "only the digit itself is decorative");
+	assert.equal(tags.length, 2, `expected 2 tags, got ${tags.length}`);
+	assert.deepEqual(tags.map((node) => node.props.children), ["外环", "内环"]);
+	for (const tag of tags) assert.ok(!/\d/.test(String(tag.props.children)), "no numbers: the ring has none");
+	// The metric label text stays the cell's first visual element; the tag follows
+	// it, so the label column keeps one shared left edge.
+	for (const [title, name, slot] of [["每月", "每月", "外环"], ["余额", "余额", "内环"]]) {
+		const cell = nodesWhere(tree, (node) => node.type === "span" && node.props?.role === "cell" && node.props?.title === title)[0];
+		assert.ok(cell, `no label cell for ${title}`);
+		assert.equal(cell.props.children[0].props.children, name, "the metric name comes first");
+		assert.equal(cell.props.children[1].props.children, slot, "the slot tag follows the name");
 	}
 });
 
-test("ring badges follow the ring order, not the card row order", () => {
+test("slot tags follow the ring order, not the card row order", () => {
 	// The card lists OpenCode first, but the ring puts DeepSeek balance in slot 1.
 	const store = fakeStore({
 		plans: [OPENCODE, DEEPSEEK],
@@ -896,10 +901,9 @@ test("ring badges follow the ring order, not the card row order", () => {
 		status: "ok"
 	});
 	const tree = mod.usageCardLayer({ store, t: tr, getLocale: () => "zh-CN" });
-	// Badges appear in card row order, but each carries its ring position.
-	const labels = nodesWhere(tree, isRingBadge).map((node) => node.props["aria-label"]);
-	assert.deepEqual(labels, ["圆环第 2 位：5 小时", "圆环第 1 位：余额"]);
-	// The balance row is rendered after the OpenCode rows yet carries badge 1.
+	// Tags appear in card row order but each names its ring slot: the balance row
+	// is rendered last yet occupies slot 1 (外环).
+	assert.deepEqual(nodesWhere(tree, isSlotTag).map((node) => node.props.children), ["内环", "外环"]);
 	const texts = textsOf(tree);
 	assert.ok(texts.indexOf("5 小时") < texts.lastIndexOf("余额"));
 });
@@ -1107,17 +1111,47 @@ test("slot ratios merge per slot so an unchecked ring plan still gets a reading"
 	assert.deepEqual(mod.mergedSlotFills(previewSummary, [], ring), [80, null]);
 });
 
-test("the hover tooltip names the slot as well as the metric", () => {
+test("the ring shows one tooltip listing every slot, led by the slot name", () => {
 	const tips = [];
 	const store = fakeStore({ plans: [OPENCODE], display: { plans: ["opencode-go"], ringCount: 2, ring: [{ planId: "opencode-go", metric: "rolling" }, { planId: "opencode-go", metric: "weekly" }] }, status: "ok" });
 	store.setTip = (tip) => tips.push(tip);
-	const tree = mod.usageFooterAction({ store, t: tr });
+	const node = { getBoundingClientRect: () => ({ left: 10, right: 46, top: 800, bottom: 836, width: 36, height: 36 }) };
+	const { mod: tipMod } = loadBundle({ refNode: node });
+	const tree = tipMod.usageFooterAction({ store, t: tr });
+	const button = nodesWhere(tree, (node) => node.type === "button")[0];
+	assert.equal(button.props.title, undefined, "no native tooltip, so nothing can double up");
+	button.props.onMouseEnter();
+	assert.equal(tips.length, 1, "exactly one tooltip");
+	assert.deepEqual(tips[0].text.split("\n"), ["外环 · 5 小时 剩余 80%", "内环 · 每周 剩余 12%"]);
+	// Arc hover only highlights that arc: it must not rebuild or move the bubble.
 	const hits = nodesWhere(tree, (node) => node.type === "circle" && node.props?.stroke === "transparent");
 	assert.equal(hits.length, 2);
-	hits[0].props.onMouseEnter({ currentTarget: { getBoundingClientRect: () => ({ left: 10, top: 100 }) } });
-	const tip = tips[tips.length - 1];
-	assert.ok(tip !== null && tip !== undefined);
-	assert.match(tip.text, /外环/);
-	assert.match(tip.text, /5 小时/);
-	assert.match(tip.text, /剩余 80%/);
+	hits[1].props.onMouseEnter({ currentTarget: { getBoundingClientRect: () => ({ left: 10, top: 100 }) } });
+	assert.equal(tips.length, 1, "arc hover adds no tooltip");
+	button.props.onMouseLeave();
+	assert.deepEqual(tips[1], null);
+});
+
+test("the tooltip names the plan only when the ring mixes plans, and shows a full-amount ratio", () => {
+	const tips = [];
+	const store = fakeStore({ plans: [OPENCODE, DEEPSEEK], display: { plans: ["opencode-go", "deepseek"], ringCount: 2, ring: [{ planId: "opencode-go", metric: "rolling" }, { planId: "deepseek", metric: "balance", capacity: 200 }] }, status: "ok" });
+	store.setTip = (tip) => tips.push(tip);
+	const node = { getBoundingClientRect: () => ({ left: 10, right: 46, top: 800, bottom: 836, width: 36, height: 36 }) };
+	const { mod: tipMod } = loadBundle({ refNode: node });
+	const tree = tipMod.usageFooterAction({ store, t: tr });
+	nodesWhere(tree, (node) => node.type === "button")[0].props.onMouseEnter();
+	const lines = tips[0].text.split("\n");
+	assert.match(lines[0], /^外环 · OpenCode Go · 5 小时 剩余 80%$/);
+	assert.match(lines[1], /^内环 · DeepSeek · 余额 .+ \/ .+ \(55%\)$/);
+});
+
+test("a configured slot without a reading still gets its own line", () => {
+	const store = fakeStore({ plans: [OPENCODE], status: "ok" });
+	// Ring slot 2 points at a metric this probe does not carry.
+	const summary = mod.usageFormat.summarize([OPENCODE], [
+		{ planId: "opencode-go", metric: "rolling" },
+		{ planId: "opencode-go", metric: "missing" }
+	]);
+	// The joined summary keeps both lines in ring order, empty slot included.
+	assert.equal(mod.usageFormat.summaryText(summary, tr), "外环 · 5 小时 剩余 80% · 内环 · 暂无读数");
 });

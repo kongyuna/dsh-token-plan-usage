@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { Config, planDescriptors } from "../lib/config.js";
-import { buildPlanView, createConfigHandler, createCookieHandler, createUsageHandler, planInScope, previewDisplayState, resolveAccountClient, resolveCredential } from "../lib/index.js";
+import { buildPlanView, createConfigHandler, createCookieHandler, createUsageHandler, planInScope, previewDisplayState, resolveAccountClient, resolveCredential, sameOriginAllowed } from "../lib/index.js";
 import { UsageCache } from "../lib/usage.js";
 
 // ── fixtures ──────────────────────────────────────────────────────────────
@@ -427,7 +427,7 @@ test("config route rejects a plan outside the model scope and an empty selection
 	assert.deepEqual(saved, []);
 });
 
-test("config route requires a same-origin JSON write", async () => {
+test("config route accepts the app's own origins and refuses a foreign web origin", async () => {
 	const saved = [];
 	const handler = createConfigHandler({
 		plans: plansFor(),
@@ -438,40 +438,120 @@ test("config route requires a same-origin JSON write", async () => {
 		},
 		getOrigin: () => "http://127.0.0.1:61830"
 	});
-	const body = JSON.stringify({ plans: ["opencode-go"], ring: [{ planId: "opencode-go", metric: "rolling" }] });
+	// An invalid body reaches validation only when the origin passes, and never
+	// writes — so a 400 (not 403) proves the origin was accepted.
+	const invalid = JSON.stringify({ plans: [] });
+	for (const origin of ["http://127.0.0.1:61830", "dsh-app://bundle", "dsh://host", "file://", "null", undefined, "http://localhost:61830", "http://[::1]:61830"]) {
+		const res = fakeRes();
+		await handler(fakeRequest({
+			method: "POST",
+			headers: { ...(origin === undefined ? {} : { origin }), "content-type": "application/json" },
+			body: invalid
+		}), res);
+		assert.equal(res.statusCode, 400, `origin ${String(origin)} must pass the origin check`);
+		assert.equal(res.body.code, "plans");
+	}
+	assert.deepEqual(saved, []);
+	// A foreign web page is refused before validation, and the response names what it sent.
 	const wrongOrigin = fakeRes();
 	await handler(fakeRequest({
 		method: "POST",
 		headers: { origin: "http://evil.example", "content-type": "application/json" },
-		body
+		body: invalid
 	}), wrongOrigin);
 	assert.equal(wrongOrigin.statusCode, 403);
 	assert.equal(wrongOrigin.body.code, "origin");
-	const missingOrigin = fakeRes();
-	await handler(fakeRequest({
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body
-	}), missingOrigin);
-	assert.equal(missingOrigin.statusCode, 403);
+	assert.equal(wrongOrigin.body.got, "http://evil.example");
+	assert.deepEqual(saved, []);
+	// The content-type check still applies once the origin passes.
 	const noType = fakeRes();
-	await handler(fakeRequest({
-		method: "POST",
-		headers: { origin: "http://127.0.0.1:61830" },
-		body
-	}), noType);
+	await handler(fakeRequest({ method: "POST", headers: { origin: "http://127.0.0.1:61830" }, body: invalid }), noType);
 	assert.equal(noType.statusCode, 415);
 	assert.equal(noType.body.code, "content-type");
-	assert.deepEqual(saved, []);
+	// A valid same-origin write still saves.
 	const accepted = fakeRes();
 	await handler(fakeRequest({
 		method: "POST",
 		headers: { origin: "http://127.0.0.1:61830", "content-type": "application/json" },
-		body
+		body: JSON.stringify({ plans: ["opencode-go"], ring: [{ planId: "opencode-go", metric: "rolling" }] })
 	}), accepted);
 	assert.equal(accepted.statusCode, 200);
-	assert.equal(accepted.body.ok, true);
 	assert.equal(saved.length, 1);
+});
+
+test("the cookie route lets the desktop shell through as well", async () => {
+	const handler = createCookieHandler({
+		getOrigin: () => "http://127.0.0.1:61830",
+		storeCookie: async () => {
+			throw new Error("must not reach storage");
+		},
+		plans: plansFor(),
+		deps: { fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({}) }) }
+	});
+	// The desktop shell's custom-scheme origin passes the origin check and then
+	// fails on the cookie body, which is what a real save would do next.
+	const res = fakeRes();
+	await handler(fakeRequest({
+		method: "POST",
+		headers: { origin: "dsh-app://bundle", "content-type": "application/json" },
+		body: JSON.stringify({ cookie: "userId=42" })
+	}), res);
+	assert.equal(res.statusCode, 400);
+	assert.equal(res.body.code, "cookie-shape");
+	const evil = fakeRes();
+	await handler(fakeRequest({
+		method: "POST",
+		headers: { origin: "http://evil.example", "content-type": "application/json" },
+		body: JSON.stringify({ cookie: "userId=42" })
+	}), evil);
+	assert.equal(evil.statusCode, 403);
+	assert.equal(evil.body.code, "origin");
+});
+
+test("the content-type check requires the exact JSON media type", async () => {
+	const handler = createConfigHandler({
+		plans: plansFor(),
+		listProviders: () => ["opencode-go"],
+		readDisplay: () => ({}),
+		writeDisplay: () => {
+			throw new Error("must not write");
+		},
+		getOrigin: () => "http://127.0.0.1:61830"
+	});
+	for (const contentType of ["application/jsonp", "text/plain", "application/x-www-form-urlencoded", undefined]) {
+		const res = fakeRes();
+		await handler(fakeRequest({
+			method: "POST",
+			headers: { origin: "http://127.0.0.1:61830", ...(contentType === undefined ? {} : { "content-type": contentType }) },
+			body: JSON.stringify({ plans: ["opencode-go"] })
+		}), res);
+		assert.equal(res.statusCode, 415, String(contentType));
+		assert.equal(res.body.code, "content-type");
+	}
+	// A charset parameter is still the JSON media type.
+	const ok = fakeRes();
+	await handler(fakeRequest({
+		method: "POST",
+		headers: { origin: "http://127.0.0.1:61830", "content-type": "application/json; charset=utf-8" },
+		body: JSON.stringify({ plans: [] })
+	}), ok);
+	assert.equal(ok.statusCode, 400);
+	assert.equal(ok.body.code, "plans");
+});
+
+test("sameOriginAllowed lets the desktop shell through and refuses a foreign web origin", () => {
+	const own = "http://127.0.0.1:61830";
+	// The desktop shell: exact match, a custom scheme, no header, or another
+	// loopback spelling of the same port.
+	for (const got of [own, "dsh-app://bundle", "dsh://host", "file://", "null", undefined, null, "", "http://localhost:61830", "http://[::1]:61830", ["http://localhost:61830"]]) {
+		assert.equal(sameOriginAllowed(got, own), true, String(got));
+	}
+	// A foreign web page is refused, on any port or scheme.
+	for (const got of ["http://evil.example", "https://evil.example", "http://evil.example:61830", "http://127.0.0.1:61831"]) {
+		assert.equal(sameOriginAllowed(got, own), false, String(got));
+	}
+	// Without an expected origin there is nothing to compare against.
+	assert.equal(sameOriginAllowed("http://evil.example", undefined), true);
 });
 
 test("config route saves multiple plans and a separate ring selection", async () => {
