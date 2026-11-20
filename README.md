@@ -10,7 +10,7 @@
 | **DeepSeek** | 已登录账号的**钱包余额**；不可用时尝试 API Key 余额接口（不是 Token 使用配额） |
 | **Xiaomi MiMo** | Token Plan 用量和账户余额（需控制台 Cookie） |
 
-**开箱即用**：仅展示 DSH 模型中已注册的对应 Provider；在 **设置 → 插件 → Token Plan Usage** 里勾选套餐、选择圆环段数（1–4 段）并为每段选指标，可查看预览，无需手写配置文件。
+**开箱即用**：仅展示 DSH 模型中已注册的对应 Provider；在 **设置 → 插件 → Token Plan Usage** 里勾选套餐、选择圆环段数（1–4 段）并为每段选指标，可查看预览，无需手写配置文件。剩余低于阈值（默认 10%，颜色和阈值都可自定义）时，圆环弧与百分比会变色提醒。
 
 **安装**：在 DSH 中运行 `plugin_manager install_bundle target=/absolute/path/to/dsh-token-plan-usage`（将路径替换为本仓库的本地目录）。
 

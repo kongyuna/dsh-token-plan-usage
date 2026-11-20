@@ -10,7 +10,7 @@ Glance at the sidebar ring; expand to see each service's balance, quota and rese
 | **DeepSeek** | The signed-in account's **wallet balance**; when unavailable it falls back to the API-key balance endpoint (not token usage quota) |
 | **Xiaomi MiMo** | Token Plan usage and account balance (console Cookie required) |
 
-**Works out of the box**: only providers already registered in DSH models are shown; pick plans, choose the ring segment count (1–4) and a metric per segment under **Settings → Plugins → Token Plan Usage**, with a live preview. No config files.
+**Works out of the box**: only providers already registered in DSH models are shown; pick plans, choose the ring segment count (1–4) and a metric per segment under **Settings → Plugins → Token Plan Usage**, with a live preview. No config files. When the remaining ratio falls below a threshold (10% by default; threshold and colour are configurable), the ring arc and the percentages turn the alert colour.
 
 **Install**: run `plugin_manager install_bundle target=/absolute/path/to/dsh-token-plan-usage` in DSH (replace the path with this repository's local directory).
 

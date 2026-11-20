@@ -563,6 +563,143 @@ test("footer placement effect runs without throwing and falls back when the acco
 
 // ── rendered card ─────────────────────────────────────────────────────────
 
+// The alert fixture: 5% remaining is under the default 10% threshold, exactly
+// 10% is not (the comparison is strict).
+const ALERT_PLAN = {
+	...OPENCODE,
+	windows: [
+		{ key: "rolling", kind: "percent", status: "ok", usedPercent: 95, resetsAt: "2026-11-20T08:00:00.000Z" },
+		{ key: "weekly", kind: "percent", status: "ok", usedPercent: 90, resetsAt: "2026-11-23T00:00:00.000Z" }
+	]
+};
+const ALERT_RING = [
+	{ planId: "opencode-go", metric: "rolling" },
+	{ planId: "opencode-go", metric: "weekly" }
+];
+
+test("a remaining ratio under the alert threshold turns the ring arc red", () => {
+	const summary = mod.usageFormat.summarize([ALERT_PLAN], ALERT_RING);
+	const svg = mod.usageRing({ summary, muted: false, hovered: null, onHover: undefined, reduced: true, alert: { below: 10, color: "#ff0000" } });
+	const fills = nodesWhere(svg, (node) => node.type === "circle" && node.props?.strokeOpacity === 0.95);
+	assert.equal(fills.length, 2);
+	assert.equal(fills[0].props.stroke, "#ff0000", "5% remaining is under the threshold");
+	assert.equal(fills[1].props.stroke, "currentColor", "exactly 10% is not under the threshold");
+	// Without a saved preference the ring falls back to 10% and the theme colour.
+	const fallback = mod.usageRing({ summary, muted: false, hovered: null, onHover: undefined, reduced: true });
+	const fallbackFills = nodesWhere(fallback, (node) => node.type === "circle" && node.props?.strokeOpacity === 0.95);
+	assert.match(fallbackFills[0].props.stroke, /^var\(--dsw-alias-state-error-primary/);
+	assert.equal(fallbackFills[1].props.stroke, "currentColor");
+	// A saved threshold of 0 disables the warning entirely.
+	const off = mod.usageRing({ summary, muted: false, hovered: null, onHover: undefined, reduced: true, alert: { below: 0, color: "#ff0000" } });
+	const offFills = nodesWhere(off, (node) => node.type === "circle" && node.props?.strokeOpacity === 0.95);
+	assert.ok(offFills.every((node) => node.props.stroke === "currentColor"));
+});
+
+test("card percentages follow the saved alert preference", () => {
+	const store = fakeStore({
+		plans: [ALERT_PLAN],
+		display: { plans: ["opencode-go"], ringCount: 2, ring: ALERT_RING, alertBelow: 10, alertColor: "#ff0000" },
+		open: true,
+		anchor: { left: 20, bottom: 120 },
+		status: "ok"
+	});
+	const tree = mod.usageCardLayer({ store, t: tr, getLocale: () => "zh-CN" });
+	const values = nodesWhere(tree, (node) => node.type === "span" && node.props?.role === "cell" && node.props?.style?.fontWeight === 600);
+	assert.equal(values.length, 2);
+	assert.equal(values[0].props.style.color, "#ff0000", "5% remaining is under the threshold");
+	assert.notEqual(values[1].props.style.color, "#ff0000", "exactly 10% stays neutral");
+	assert.match(values[1].props.style.color, /^var\(--dsw-alias-label-primary/);
+});
+
+test("the config card edits the alert threshold and colour and saves them", async () => {
+	const bodies = [];
+	const original = globalThis.fetch;
+	globalThis.fetch = async (url, init) => {
+		if (init?.method === "POST") bodies.push(JSON.parse(init.body));
+		return { ok: true, status: 200, json: async () => ({ ok: true, selected: {} }) };
+	};
+	try {
+		const tree = mod.displayConfigCard({
+			t: tr,
+			store: fakeStore({}),
+			initialData: {
+				status: "ready",
+				error: null,
+				plans: [{ id: "opencode-go", kind: "opencode-go", label: "OpenCode Go", metrics: ["rolling", "weekly", "monthly"] }],
+				selectedPlans: ["opencode-go"],
+				ringCount: 2,
+				ringLimit: 4,
+				rings: { 2: ALERT_RING },
+				alertBelow: 25,
+				alertColor: "#00ff00"
+			},
+			initialPreview: { status: "empty", plans: [] }
+		});
+		const below = nodesWhere(tree, (node) => node.type === "input" && node.props?.["aria-label"] === "阈值 (%)")[0];
+		assert.equal(below.props.value, "25", "the saved threshold fills the field");
+		const color = nodesWhere(tree, (node) => node.type === "input" && node.props?.["aria-label"] === "颜色")[0];
+		assert.equal(color.props.value, "#00ff00", "the saved colour fills the picker");
+		const save = nodesWhere(tree, (node) => node.type === "button" && node.props.children === "保存")[0];
+		await save.props.onClick();
+		assert.equal(bodies.length, 1);
+		assert.equal(bodies[0].alertBelow, 25);
+		assert.equal(bodies[0].alertColor, "#00ff00");
+	} finally {
+		globalThis.fetch = original;
+	}
+});
+
+test("a saved #rgb colour expands to the six-digit form the picker requires", () => {
+	const tree = mod.displayConfigCard({
+		t: tr,
+		store: fakeStore({}),
+		initialData: {
+			status: "ready",
+			error: null,
+			plans: [{ id: "opencode-go", kind: "opencode-go", label: "OpenCode Go", metrics: ["rolling"] }],
+			selectedPlans: ["opencode-go"],
+			ringCount: 1,
+			ringLimit: 4,
+			rings: { 1: [{ planId: "opencode-go", metric: "rolling" }] },
+			alertBelow: 10,
+			alertColor: "#abc"
+		},
+		initialPreview: { status: "empty", plans: [] }
+	});
+	const color = nodesWhere(tree, (node) => node.type === "input" && node.props?.["aria-label"] === "颜色")[0];
+	assert.equal(color.props.value, "#aabbcc");
+});
+
+test("editing the alert fields moves the config draft without saving", () => {
+	const capturing = loadCapturingBundle();
+	const tree = capturing.mod.displayConfigCard({
+		t: translator(capturing.mod.dictionaries.zh),
+		store: fakeStore({}),
+		initialData: {
+			status: "ready",
+			error: null,
+			plans: [{ id: "opencode-go", kind: "opencode-go", label: "OpenCode Go", metrics: ["rolling", "weekly", "monthly"] }],
+			selectedPlans: ["opencode-go"],
+			ringCount: 2,
+			ringLimit: 4,
+			rings: { 2: ALERT_RING.map((slot) => ({ ...slot })) }
+		},
+		initialPreview: { status: "empty", plans: [] }
+	});
+	const below = nodesWhere(tree, (node) => node.type === "input" && node.props?.["aria-label"] === "阈值 (%)", capturing.FRAGMENT)[0];
+	below.props.onChange({ target: { value: "40" } });
+	assert.equal(capturing.getState().alertBelow, 40);
+	below.props.onChange({ target: { value: "999" } });
+	assert.equal(capturing.getState().alertBelow, 100, "the draft clamps to 0..100");
+	const color = nodesWhere(tree, (node) => node.type === "input" && node.props?.["aria-label"] === "颜色", capturing.FRAGMENT)[0];
+	color.props.onChange({ target: { value: "#112233" } });
+	assert.equal(capturing.getState().alertColor, "#112233");
+	// The theme button clears the custom colour.
+	const theme = nodesWhere(tree, (node) => node.type === "button" && node.props.children === "跟随主题", capturing.FRAGMENT)[0];
+	theme.props.onClick();
+	assert.equal(capturing.getState().alertColor, "");
+});
+
 test("card renders every plan, its windows and the Xiaomi setup affordance", () => {
 	const store = fakeStore({
 		plans: [OPENCODE, XIAOMI, DEEPSEEK],
@@ -931,10 +1068,10 @@ test("each config row renders its own mini glyph and a full-amount field for a b
 	assert.equal(glyphs.length, 2);
 	for (const glyph of glyphs) assert.equal(nodesWhere(glyph, (node) => node.type === "circle").length >= 2, true);
 	// Only the balance slot offers a full-amount field, prefilled from the config.
-	const inputs = nodesWhere(tree, (node) => node.type === "input" && node.props?.type === "number");
-	assert.equal(inputs.length, 1);
-	assert.equal(inputs[0].props.value, 200);
-	assert.equal(inputs[0].props["aria-label"], "满额");
+	const numberInputs = nodesWhere(tree, (node) => node.type === "input" && node.props?.type === "number");
+	const capacity = numberInputs.filter((node) => node.props["aria-label"] === "满额");
+	assert.equal(capacity.length, 1);
+	assert.equal(capacity[0].props.value, 200);
 });
 
 test("choosing a metric another slot already uses swaps the two slots", () => {
@@ -972,7 +1109,7 @@ test("choosing a metric another slot already uses swaps the two slots", () => {
 	const data = capturing.getState();
 	// Guard against hook reordering: the captured slot must be the card's data state.
 	assert.equal(data.status, "ready");
-	assert.deepEqual(Object.keys(data).sort(), ["error", "plans", "ringCount", "ringLimit", "rings", "selectedPlans", "status"]);
+	assert.deepEqual(Object.keys(data).sort(), ["alertBelow", "alertColor", "error", "plans", "ringCount", "ringLimit", "rings", "selectedPlans", "status"]);
 	assert.deepEqual(data.rings["3"].map((slot) => slot.metric), ["weekly", "rolling", "monthly"]);
 
 	// A balance swapped into another slot keeps its full amount.

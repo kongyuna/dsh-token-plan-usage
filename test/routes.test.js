@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { Config, planDescriptors } from "../lib/config.js";
-import { buildPlanView, createConfigHandler, createCookieHandler, createUsageHandler, planInScope, previewDisplayState, resolveAccountClient, resolveCredential, sameOriginAllowed } from "../lib/index.js";
+import { buildPlanView, createConfigHandler, createCookieHandler, createUsageHandler, normalizeAlert, normalizeDisplayState, planInScope, previewDisplayState, resolveAccountClient, resolveCredential, sameOriginAllowed } from "../lib/index.js";
 import { UsageCache } from "../lib/usage.js";
 
 // ── fixtures ──────────────────────────────────────────────────────────────
@@ -395,7 +395,115 @@ test("config route saves a valid ordered metric list", async () => {
 		{ planId: "opencode-go", metric: "weekly" }
 	]);
 	assert.deepEqual(saved.plans, ["opencode-go"]);
-	assert.equal(saved.version, 2);
+	// v3 adds the alert preference; an unsent one keeps the defaults.
+	assert.equal(saved.version, 3);
+	assert.equal(saved.alertBelow, 10);
+	assert.equal(saved.alertColor, "");
+});
+
+test("the saved display state carries the alert preference with safe defaults", () => {
+	const scope = plansFor();
+	// Older v2 files have no alert fields: the defaults apply and 0..100 holds.
+	assert.equal(normalizeDisplayState({}, scope).alertBelow, 10);
+	assert.equal(normalizeDisplayState({}, scope).alertColor, "");
+	assert.equal(normalizeDisplayState({ alertBelow: 30, alertColor: "#FF0000" }, scope).alertBelow, 30);
+	assert.equal(normalizeDisplayState({ alertBelow: 30, alertColor: "#FF0000" }, scope).alertColor, "#ff0000");
+	// Out-of-range or malformed values fall back instead of breaking the card.
+	assert.equal(normalizeDisplayState({ alertBelow: -5 }, scope).alertBelow, 10);
+	assert.equal(normalizeDisplayState({ alertBelow: 101 }, scope).alertBelow, 10);
+	assert.equal(normalizeDisplayState({ alertBelow: 2.5 }, scope).alertBelow, 10);
+	assert.equal(normalizeDisplayState({ alertColor: "#12345" }, scope).alertColor, "");
+	assert.equal(normalizeDisplayState({ alertColor: "red" }, scope).alertColor, "");
+	assert.equal(normalizeAlert({ alertColor: " #0f0 " }).alertColor, "#0f0");
+});
+
+test("config route saves the alert threshold and colour", async () => {
+	// A writable store so the second save reads back what the first one wrote.
+	let saved = null;
+	const handler = createConfigHandler({
+		plans: plansFor(),
+		listProviders: () => ["opencode-go"],
+		readDisplay: () => saved ?? { plans: ["opencode-go"], ringCount: 2, alertBelow: 25, alertColor: "#00ff00" },
+		writeDisplay: (state) => {
+			saved = state;
+		},
+		getOrigin: () => "http://127.0.0.1:61830"
+	});
+	const body = JSON.stringify({
+		plans: ["opencode-go"],
+		ringCount: 2,
+		alertBelow: 15,
+		alertColor: "#AbC"
+	});
+	const res = fakeRes();
+	await handler(fakeRequest({
+		method: "POST",
+		headers: { origin: "http://127.0.0.1:61830", "content-type": "application/json" },
+		body
+	}), res);
+	assert.equal(res.statusCode, 200);
+	assert.equal(saved.alertBelow, 15);
+	assert.equal(saved.alertColor, "#abc");
+	assert.equal(res.body.selected.alertBelow, 15);
+	// A save that omits the alert fields keeps the stored preference.
+	const keep = fakeRes();
+	await handler(fakeRequest({
+		method: "POST",
+		headers: { origin: "http://127.0.0.1:61830", "content-type": "application/json" },
+		body: JSON.stringify({ plans: ["opencode-go"], ringCount: 2 })
+	}), keep);
+	assert.equal(keep.statusCode, 200);
+	assert.equal(saved.alertBelow, 15);
+	assert.equal(saved.alertColor, "#abc");
+});
+
+test("config route rejects a malformed alert preference without writing", async () => {
+	let writes = 0;
+	const handler = createConfigHandler({
+		plans: plansFor(),
+		listProviders: () => ["opencode-go"],
+		readDisplay: () => ({}),
+		writeDisplay: () => {
+			writes += 1;
+		},
+		getOrigin: () => "http://127.0.0.1:61830"
+	});
+	const cases = [
+		{ alertBelow: 101, code: "alert-below" },
+		{ alertBelow: -1, code: "alert-below" },
+		{ alertBelow: 2.5, code: "alert-below" },
+		{ alertBelow: "10", code: "alert-below" },
+		{ alertColor: "red", code: "alert-color" },
+		{ alertColor: "#12345", code: "alert-color" },
+		{ alertColor: 12, code: "alert-color" }
+	];
+	for (const entry of cases) {
+		const res = fakeRes();
+		await handler(fakeRequest({
+			method: "POST",
+			headers: { origin: "http://127.0.0.1:61830", "content-type": "application/json" },
+			body: JSON.stringify({ plans: ["opencode-go"], ringCount: 2, ...entry })
+		}), res);
+		assert.equal(res.statusCode, 400, JSON.stringify(entry));
+		assert.equal(res.body.code, entry.code, JSON.stringify(entry));
+	}
+	assert.equal(writes, 0, "an invalid alert preference must not be stored");
+});
+
+test("config route returns the alert preference to the config page", async () => {
+	const handler = createConfigHandler({
+		plans: plansFor(),
+		listProviders: () => ["opencode-go"],
+		readDisplay: () => ({ plans: ["opencode-go"], ringCount: 2, alertBelow: 5, alertColor: "#123456" }),
+		writeDisplay: () => {
+			throw new Error("GET must not write");
+		}
+	});
+	const res = fakeRes();
+	await handler(fakeRequest({ method: "GET" }), res);
+	assert.equal(res.statusCode, 200);
+	assert.equal(res.body.selected.alertBelow, 5);
+	assert.equal(res.body.selected.alertColor, "#123456");
 });
 
 test("config route rejects a plan outside the model scope and an empty selection", async () => {
