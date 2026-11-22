@@ -205,15 +205,29 @@ test("formatPercent rounds, clamps and withholds a missing value", () => {
 	assert.equal(formatPercent(undefined), "—");
 });
 
-test("formatResetValue gives a clock time inside a day and a date beyond it", () => {
-	const { formatResetValue } = mod.usageFormat;
-	const now = Date.parse("2026-11-07T06:00:00.000Z");
-	const clock = formatResetValue("2026-11-07T21:00:00.000Z", now, "en-GB", trEn);
-	assert.match(clock, /^\d{2}:\d{2}$/);
-	const expectedDate = new Intl.DateTimeFormat("en-GB", { month: "short", day: "numeric" }).format(new Date("2026-11-09T00:00:00.000Z"));
-	assert.equal(formatResetValue("2026-11-09T00:00:00.000Z", now, "en-GB", trEn), expectedDate);
-	assert.equal(formatResetValue("2026-11-07T05:00:00.000Z", now, "en-GB", trEn), "Resetting");
-	assert.equal(formatResetValue("not a date", now, "en-GB", trEn), "—");
+test("formatResetValue says 今天/明天 instead of a bare clock time", () => {
+	const { formatResetValue, formatResetTitle } = mod.usageFormat;
+	// Local instants: the day word is based on the local calendar day.
+	const at = (hour, minute, day = 22, month = 10) => new Date(2026, month, day, hour, minute).toISOString();
+	const now = new Date(2026, 10, 22, 14, 41).getTime();
+	// A reset 17h away is TOMORROW 08:00, not a "08:00" that looks past.
+	assert.equal(formatResetValue(at(8, 0, 23), now, "zh-CN", tr), "明天 08:00");
+	assert.equal(formatResetValue(at(19, 41), now, "zh-CN", tr), "今天 19:41");
+	assert.equal(formatResetValue(at(8, 0, 23), now, "en-GB", trEn), "Tomorrow 08:00");
+	assert.equal(formatResetValue(at(19, 41), now, "en-GB", trEn), "Today 19:41");
+	// Beyond a day it stays a date; the past says it is resetting.
+	const expectedDate = new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric" }).format(new Date(2026, 11, 3, 8, 0));
+	assert.equal(formatResetValue(at(8, 0, 3, 11), now, "zh-CN", tr), expectedDate);
+	assert.equal(formatResetValue(at(10, 0), now, "zh-CN", tr), "即将重置");
+	assert.equal(formatResetValue("not a date", now, "zh-CN", tr), "—");
+	// The hover title names the exact date and time.
+	const title = formatResetTitle(at(8, 0, 23), "zh-CN");
+	assert.match(title, /11月23日/);
+	assert.match(title, /08:00/);
+	assert.equal(formatResetTitle("not a date", "zh-CN"), undefined);
+	// A bad locale tag must not change the shape of either string.
+	assert.equal(formatResetValue(at(8, 0, 23), now, "not a locale", tr), "明天 08:00");
+	assert.ok(formatResetTitle(at(8, 0, 23), "not a locale").length > 0);
 });
 
 test("formatUpdatedAt is a clock time", () => {
