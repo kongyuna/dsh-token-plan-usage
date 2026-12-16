@@ -373,7 +373,7 @@ const ACCOUNT_WALLETS = {
 	bonusWallets: [{ currency: "CNY", balance: "10.00" }]
 };
 
-const ACCOUNT_CLIENT = { version: "0.2.2-rc.1", locale: "zh-CN", timezoneOffsetSeconds: 28800 };
+const ACCOUNT_CLIENT = { version: "0.3.0-rc.2", locale: "zh-CN", timezoneOffsetSeconds: 28800 };
 
 function accountService(result) {
 	const calls = [];

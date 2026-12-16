@@ -29,7 +29,7 @@ const ACCOUNT_BALANCE = {
 	],
 	bonusWallets: [{ currency: "CNY", balance: "10.00" }]
 };
-const ACCOUNT_CLIENT = { version: "0.2.2-rc.1", locale: "zh-CN", timezoneOffsetSeconds: 28800 };
+const ACCOUNT_CLIENT = { version: "0.3.0-rc.2", locale: "zh-CN", timezoneOffsetSeconds: 28800 };
 
 function fakeAccount(result) {
 	const calls = [];
@@ -950,13 +950,13 @@ test("resolveAccountClient reads the host version from the profile install ancho
 	const dir = mkdtempSync(join(tmpdir(), "dsh-tpu-account-"));
 	try {
 		const anchor = join(dir, "package.json");
-		writeFileSync(anchor, JSON.stringify({ name: "@deepseek-ai/dsh", version: "0.2.2-rc.1" }));
+		writeFileSync(anchor, JSON.stringify({ name: "@deepseek-ai/dsh", version: "0.3.0-rc.2" }));
 		const client = resolveAccountClient({
 			get(name) {
 				return name === "profileContext" ? { installAnchor: anchor } : undefined;
 			}
 		});
-		assert.equal(client.version, "0.2.2-rc.1");
+		assert.equal(client.version, "0.3.0-rc.2");
 		assert.equal(typeof client.locale, "string");
 		assert.ok(client.locale.length > 0);
 		assert.equal(client.timezoneOffsetSeconds, -new Date().getTimezoneOffset() * 60);

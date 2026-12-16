@@ -2,16 +2,28 @@
 
 ## 当前状态（压缩摘要，供新会话直接接手）
 
-- 项目：`01_Projects 项目/dsh-token-plan-usage`；版本 `1.0.2`，tag `v1.0.2`。
+- 项目：`01_Projects 项目/dsh-token-plan-usage`；版本 `1.2.0`（本轮，未打 tag；最近 tag `v1.0.2`）。
 - 功能：浮层卡片可显示多选套餐（完整指标）；圆环单独配置上半/下半指标（可跨套餐、可只选一个、余额可填满额算比例）。插件详情页为左右两卡：左设置、右示例预览。
 - DeepSeek 取数：优先 `ctx.get("deepseekAccount").getBalance(client)` 读账号钱包（`normal_wallets` + `bonus_wallets`）；账号未登录/读取失败/服务缺失时回退 `DEEPSEEK_API_KEY` 的 `GET /user/balance`。API Key 官方只有余额接口，没有 usage/quota。
-- DeepSeek 账号客户端元数据：`version` 取 `profileContext.installAnchor` 的 package.json（当前 `0.2.2-rc.1`），`locale` 取宿主 `Intl`，时区为东为正秒；账号调用按 `timeoutMs` 竞速（默认 15s）。
+- DeepSeek 账号客户端元数据：`version` 取 `profileContext.installAnchor` 的 package.json（当前 `0.3.0-rc.2`），`locale` 取宿主 `Intl`，时区为东为正秒；账号调用按 `timeoutMs` 竞速（默认 15s）。
 - 失败语义：`signed-out`（未登录账号）、`account-error`（账号读取失败）；无账号服务且无 API Key → `no-key`；无账号服务但 API Key 报错 → 保留 API Key 状态。失败保留 last-good（30s TTL + 单飞）。
 - 数据源：套餐选项来自 `ctx.llm.listProviders()`；当前 providers=`deepseek-official`/`deepseek-account`/`opencode-go`，无小米 provider，所以小米不显示。
 - 口径：UI 显示剩余（100−used）；圆环上下半按详情页独立选择。
-- 测试：`node --test --experimental-test-isolation=none` 162 pass / 0 fail / 0 cancelled；`node --check lib/*.js` 通过。
-- 本地安装（验证用）：`npm pack` 后用 `plugin_manager install_bundle target=file:<tgz 绝对路径>`；安装后实测 `/usage` DeepSeek `status:"ok"`（CNY 账号钱包），不再 401。
-- 仓库：main + tag `v1.0.2`；新增 `.github/workflows/test.yml`（Node 22 语法检查 + 测试）；`package.json files` 已包含 `docs/`。
+- 测试：系统 Node 22.19 与 DSH 自带 Node 24.22.3 下均 212 pass / 0 fail / 0 cancelled；`node --check lib/*.js` 通过。
+- 本地安装：Desktop profile 通过 `link:` 指向本目录，修改后通过 `plugin_manager` 重新组合，无需重新打包 tgz。
+- 仓库：CI 使用 Node `24.22.3`；`package.json files` 已包含 `docs/`。
+
+## v1.2.0 兼容 DSH 0.3.0-rc.2（本轮）
+
+- [x] `engines.dsh` 改为 `^0.3.0-rc.2`，`engines.node` 改为 `^24.22.3 || >=26.13.1`，版本升为 `1.2.0`。
+- [x] 删除 `dsh.client.inject` 中 0.2.2-rc.3 已移除的 `@deepseek-ai/dsh-client-ui-settings-plugins`。
+- [x] 三条 WebServer 路由显式 `auth: "required"`，并用 `ownerOnly` 仅允许 `principal.kind === "owner"` 的 Peer 访问；其它请求返回 403 且不执行 handler。
+- [x] 账号行锚点优先使用 `[data-slot="settings.launcher"]`，保留旧选择器与左下角兜底。
+- [x] 测试增至 212 pass；覆盖新的引擎/注入元数据、路由 owner 守卫与账号行优先锚点。
+- [x] GUIDE、README（中英）、CI Node 版本同步到 0.3.0-rc.2 基线。
+- [x] 通过 `plugin_manager set_bundle enabled=true` 重新组合，返回 `application: applied`、无 warnings；`list_bundles` 中 `dsh-token-plan-usage` 为 `1.2.0`、`enabled: true`、rows 非空且无 `incompatible-version`。
+- [x] `list_plugins` 中 `include:dsh-token-plan-usage` 为 `enabled: true`、`fiberPhase: active`；`Config.listConfigs` 可见该条目；Client `shell.overlay` 含 `dsh-token-plan-usage-card`，`plugins.bundle.config` 含 `dsh-token-plan-usage`，均为 active。
+- [ ] 已认证页面中的圆环/卡片/配置页真机视觉确认（自动化桌面通道取 DSH 窗口超时；需刷新页面后由用户确认外观与数据）。
 
 ## v1.0.2 修复（对应外部评审问题）
 

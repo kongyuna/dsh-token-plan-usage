@@ -14,6 +14,8 @@ Glance at the sidebar ring; expand to see each service's balance, quota and rese
 
 **Install**: run `plugin_manager install_bundle target=/absolute/path/to/dsh-token-plan-usage` in DSH (replace the path with this repository's local directory).
 
+**Compatibility**: requires DSH `0.3.0-rc.2` or a later `0.3.x` (Node `^24.22.3 || >=26.13.1`).
+
 **Data & safety**: percentages and ring arc lengths mean **remaining**, not used. Credentials are stored and used by the DSH host; except while you paste a Cookie, stored credentials are never returned to the browser. The plugin sends no model chat requests.
 
 [Install, configuration and troubleshooting](docs/GUIDE.md) · [Data semantics and limits](docs/quotas.md) · [中文](README.md) · MIT License

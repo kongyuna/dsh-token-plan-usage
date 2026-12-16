@@ -198,10 +198,11 @@ plans:
 
 ## 兼容性
 
-- 基线：DSH **0.2.2-rc.1**（桌面版），Node ≥ 22.19.0。
-- `engines.dsh`: `>=0.2.1-rc.2 <0.3.0-0`；依赖官方 slot `shell.overlay` 与对账号行的几何测量。
+- 基线：DSH **0.3.0-rc.2**（桌面版），Node `^24.22.3 || >=26.13.1`。
+- `engines.dsh`: `^0.3.0-rc.2`；依赖官方 slot `shell.overlay`、`plugins.bundle.config`，以及账号行的 `settings.launcher` 锚点（槽位缺失时回退旧选择器）。
+- 宿主的三条路由显式要求已认证的 owner Peer；未认证或非 owner 的请求不会读取用量或写入配置/Cookie。
 - 不依赖任何 `@deepseek-ai/*` npm 包，不引入 pi-ai。
-- 客户端通过 DSH 的 module-loader 加载；无 React 运行时复制、无 DOM 注入、无 `<style>` 注入。
+- 客户端通过 DSH 的 module-loader 加载，兼容客户端 React 19；无 React 运行时复制、无 DOM 注入、无 `<style>` 注入。
 
 ---
 

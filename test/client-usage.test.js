@@ -575,6 +575,48 @@ test("footer placement effect runs without throwing and falls back when the acco
 	}
 });
 
+test("account placement prefers the settings.launcher slot and keeps the legacy fallback", () => {
+	const saved = {
+		window: globalThis.window,
+		document: globalThis.document
+	};
+	const slot = {
+		getBoundingClientRect: () => ({ left: 10, right: 250, top: 800, bottom: 840, width: 240, height: 40 })
+	};
+	let closestSelector = null;
+	const trigger = {
+		closest: (selector) => {
+			closestSelector = selector;
+			return selector === '[data-slot="settings.launcher"]' ? slot : null;
+		},
+		getBoundingClientRect: () => ({ left: 20, right: 60, top: 800, bottom: 840, width: 40, height: 40 })
+	};
+	globalThis.window = {
+		innerWidth: 1440,
+		innerHeight: 900,
+		addEventListener: () => {},
+		removeEventListener: () => {}
+	};
+	globalThis.document = {
+		body: {},
+		querySelectorAll: (selector) => selector === '[data-slot="settings.launcher"] button[aria-haspopup="menu"][data-collapsed]' ? [trigger] : []
+	};
+	try {
+		const preferred = mod.usageFormat.measureAccountPlacement();
+		assert.equal(closestSelector, '[data-slot="settings.launcher"]');
+		assert.deepEqual(preferred, { right: 1202, top: 802 });
+
+		globalThis.document.querySelectorAll = () => [];
+		const fallback = mod.usageFormat.measureAccountPlacement();
+		assert.deepEqual(fallback, { left: 12, bottom: 56, fallback: true });
+	} finally {
+		if (saved.window === undefined) delete globalThis.window;
+		else globalThis.window = saved.window;
+		if (saved.document === undefined) delete globalThis.document;
+		else globalThis.document = saved.document;
+	}
+});
+
 // ── rendered card ─────────────────────────────────────────────────────────
 
 // The alert fixture: 5% remaining is under the default 10% threshold, exactly

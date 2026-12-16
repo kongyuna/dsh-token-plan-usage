@@ -23,19 +23,18 @@ test("package publishes the bundle, client, locale and icon surfaces", async () 
 	assert.equal(manifest.dsh.bundle.patch, "./cordis.patch.yml");
 	assert.equal(manifest.dsh.client.platform, "web");
 	assert.equal(manifest.dsh.client.immediately, true);
-	for (const injected of [
+	assert.deepEqual(manifest.dsh.client.inject, [
 		"@deepseek-ai/dsh-client-locale",
 		"@deepseek-ai/dsh-client-ui-slots",
 		"@deepseek-ai/dsh-client-ui-sidebar"
-	]) {
-		assert.ok(manifest.dsh.client.inject.includes(injected), injected);
-	}
+	]);
+	assert.ok(!manifest.dsh.client.inject.includes("@deepseek-ai/dsh-client-ui-settings-plugins"));
 });
 
-test("engines admit the current DSH 0.2 line and stop before 0.3", async () => {
+test("engines require the current DSH 0.3 line and its bundled Node runtime", async () => {
 	const manifest = await readJSON(new URL("../package.json", import.meta.url));
-	assert.equal(manifest.engines.node, ">=22.19.0");
-	assert.equal(manifest.engines.dsh, ">=0.2.1-rc.2 <0.3.0-0");
+	assert.equal(manifest.engines.node, "^24.22.3 || >=26.13.1");
+	assert.equal(manifest.engines.dsh, "^0.3.0-rc.2");
 	assert.equal(manifest.license, "MIT");
 	assert.match(manifest.repository, /kongyuna\/dsh-token-plan-usage/);
 	assert.equal(manifest.private, true);
