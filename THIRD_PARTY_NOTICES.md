@@ -26,8 +26,8 @@ repair layer, or account-menu DOM injection.
 
 The DeepSeek whale geometry embedded in `lib/client.js` (`DEEPSEEK_LOGO.path`,
 23.16 × 17.04 viewBox) is copied from the `FISH_LOGO_PATH` constant in
-`@deepseek-ai/dsh-client-ui-primitives` 0.3.0-rc.4
-(`src/client/FishLogo.tsx`), part of
+`@deepseek-ai/dsh-client-ui-primitives` 0.4.0-rc.1
+(`src/client/FishLogo.tsx`; geometry unchanged from 0.3.0-rc.4), part of
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness):
 
 - Copyright (c) 2026 DeepSeek — MIT License.

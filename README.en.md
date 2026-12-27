@@ -27,7 +27,7 @@ A 30px ring lives in a 42px round button at the right of the sidebar account row
 
 **Install**: run `plugin_manager install_bundle target=/absolute/path/to/dsh-token-plan-usage` in DSH (replace the path with this repository's local directory).
 
-**Compatibility**: requires DSH `0.3.0-rc.2` or a later `0.3.x` (Node `^24.22.3 || >=26.13.1`); current version `1.3.0`.
+**Compatibility**: requires DSH `0.4.0-rc.1` or a later `0.4.x` (Node `^24.22.3 || >=26.13.1`); current version `1.3.1`.
 
 **Data & safety**: percentages and ring arc lengths mean **remaining**, not used; the balance ratio = balance / full-ring reference. Credentials are stored and used by the DSH host; except while you paste a Cookie, stored credentials are never returned to the browser. The plugin sends no model chat requests.
 

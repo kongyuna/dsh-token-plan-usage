@@ -31,10 +31,10 @@ test("package publishes the bundle, client, locale and icon surfaces", async () 
 	assert.ok(!manifest.dsh.client.inject.includes("@deepseek-ai/dsh-client-ui-settings-plugins"));
 });
 
-test("engines require the current DSH 0.3 line and its bundled Node runtime", async () => {
+test("engines require the current DSH 0.4 line and its bundled Node runtime", async () => {
 	const manifest = await readJSON(new URL("../package.json", import.meta.url));
 	assert.equal(manifest.engines.node, "^24.22.3 || >=26.13.1");
-	assert.equal(manifest.engines.dsh, "^0.3.0-rc.2");
+	assert.equal(manifest.engines.dsh, "^0.4.0-rc.1");
 	assert.equal(manifest.license, "SEE LICENSE IN LICENSE");
 	assert.match(manifest.repository, /kongyuna\/dsh-token-plan-usage/);
 	assert.equal(manifest.private, true);

@@ -2,7 +2,7 @@
 
 [English](../README.en.md) | 中文
 
-一个**只读用量**的 DSH 插件：在侧栏账号行的右侧常驻一枚圆环，悬停看多行摘要，点开查看多个 token plan 的剩余额度、余额与重置时间。当前版本 **1.3.0**（V4 界面与 v4 配置模型）。
+一个**只读用量**的 DSH 插件：在侧栏账号行的右侧常驻一枚圆环，悬停看多行摘要，点开查看多个 token plan 的剩余额度、余额与重置时间。当前版本 **1.3.1**（V4 界面与 v4 配置模型；DSH 0.4.0-rc.1 适配）。
 独立实现，不依赖 `dsh-opencode-go-plus`；用量环/弹层的视觉与缓存思路参考了 MIT 的
 [dsh-opencode-go-plus](https://github.com/yumusb/dsh-opencode-go-plus) 与
 [kongyuna 的个人 fork](https://github.com/kongyuna/kongyuna-opencode-go-plus)，署名见文末。
@@ -301,8 +301,8 @@ plans:
 
 ## 兼容性
 
-- 基线：DSH **0.3.0-rc.2**（桌面版），Node `^24.22.3 || >=26.13.1`；当前插件版本 `1.3.0`。
-- `engines.dsh`: `^0.3.0-rc.2`；依赖官方 slot `shell.overlay`、`plugins.bundle.config`，以及账号行的 `settings.launcher` 锚点（槽位缺失时回退其它 `aria-haspopup="menu"` 按钮与左下角）。
+- 基线：DSH **0.4.0-rc.1**（桌面版），Node `^24.22.3 || >=26.13.1`；当前插件版本 `1.3.1`。
+- `engines.dsh`: `^0.4.0-rc.1`；依赖官方 slot `shell.overlay`、`plugins.bundle.config`，以及账号行的 `settings.launcher` 锚点（槽位缺失时回退其它 `aria-haspopup="menu"` 按钮与左下角）。
 - 宿主的三条路由显式要求已认证的 owner Peer；未认证或非 owner 的请求不会读取用量或写入配置/Cookie。
 - 不依赖任何 `@deepseek-ai/*` npm 包，不引入 pi-ai。
 - 客户端通过 DSH 的 module-loader 加载，兼容客户端 React 19；无 React 运行时复制、无 DOM 注入、不向文档 `<head>` 注入 `<style>`（设置面板内随组件渲染一个 `<style>` 子节点，仅用于隐藏数字输入的原生 spinner）。

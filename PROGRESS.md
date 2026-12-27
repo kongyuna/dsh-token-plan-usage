@@ -2,7 +2,7 @@
 
 ## 当前状态（压缩摘要，供新会话直接接手）
 
-- 项目：`01_Projects 项目/dsh-token-plan-usage`；版本 `1.3.0`（V4 改造轮 + 徽标/许可更新；已推送至 origin/main：功能提交 `0b0fe63`；未打新 tag；最近 tag `v1.0.2`）。
+- 项目：`01_Projects 项目/dsh-token-plan-usage`；版本 `1.3.1`（DSH 0.4.0-rc.1 适配轮；含 V4 改造 + 徽标/许可更新）。
 - 功能（V4）：侧栏账号行右侧 42px 圆形按钮 + 30px 圆环，常驻 1–3 个指标（单环 / 上弧+下弧 / 外环+中环+内环）；悬停/聚焦显示多行提示（按环位、槽位名开头、跨套餐带套餐名）；点击打开 334px 弹层（按「展开时显示的套餐」分组、`套餐用量 | 剩余 | 重置时间`、相对倒计时、悬停/聚焦精确重置时间气泡、页脚「更新于 HH:MM」+「用量设置 ›」跳转插件详情页）。
 - 设置页（`plugins.bundle.config` 槽位，`#202124` 面板）：固定套餐 / 自定义指标分段模式；常驻指标列表可拖拽/方向键排序、添加、移除、交换；展开套餐复选 + 余额套餐「满环参考值」；低额度提醒开关 + 周期阈值 + 余额阈值 + 颜色；还原 / 保存设置；**未保存草稿（dirty）实时驱动真实侧栏圆环/提示/弹层**，干净时由真实 store 状态接管，未保存离开即回退；不再有独立预览卡。
 - 配置（v4）：`~/.dsh/dsh-token-plan-usage.json`，`version: 4`；字段 `plans / ringMode / ringPlan / slots / fullRefs / alertsEnabled / alertBelow / alertCashBelow / alertColor`；旧 v1–v3 读取时迁移（同套餐=fixed、跨套餐=custom、旧 capacity→fullRefs、旧 `alertBelow:0`→提醒关、旧 4 槽截断为 3），不自动回写，下次保存写 v4。POST `/config` 校验错误码 `plans / ring-mode / ring-plan / ring / ring-count / full-ref / alert-enabled / alert-below / alert-cash / alert-color`；保留旧 POST 兼容；`/usage?preview=1&plans=…&ring=…` 仍可用（≤3 槽）。
@@ -10,14 +10,23 @@
 - 测试（最终，2026-12-27）：全量 `node --test` = **220 tests / 220 pass / 0 fail / 0 cancelled**；其中 `client-usage` 58、`ring` 20、`routes` 45、`plans` 49、`usage` 20、`config` 17、`metadata` 7、`apply` 4；`node --check lib/*.js` 通过。
 - 真实浏览器夹具（非仓库）：`/tmp/tpu-preview/shots/` 18 张截图 + `report.json`；对**最终客户端** `lib/client.js` sha256 `02429079…`（139,071 B，mtime 2026-12-20 16:06:35）18 张全部 PASS，`coreOk=true`、`hardErrors=false`、console error/warn 0、pageerror 0、React error 0、requestfailed 0、HTTP≥400 0、fixture error 0、缺失 i18n key 0（最终一轮 finishedAt 2026-12-20T08:08:16Z，即 16:08:16 +08:00）；另补测窄屏 600px、clean/dirty 刷新（见审查修复）与徽标截图（`18-opencode-ring.png`–`21-deepseek-popup.png`）。
 - 真机验证：**未做**。本轮外观/交互只由真实 Chrome 夹具 + 单测证明；**DSH 真机刷新后的圆环/弹层/设置页外观与「用量设置 ›」真实跳转仍待确认**。依赖真实凭据的线上读数与 API Key 成功路径本轮同样未实测（API Key 成功路径无有效 Key，仍由 fixture 覆盖）。
-- 本地安装/生效：Desktop profile 通过 `link:` 指向本目录。收尾已调用 `plugin_manager set_bundle enabled=true target=dsh-token-plan-usage` 重新组合：`application: "applied"`、`changed: false`（原本已启用）、`warnings: []`；`list_bundles` 中 `dsh-token-plan-usage` 为 `1.3.0`、`enabled: true`、`installed: true`；`list_plugins` 中 `include:dsh-token-plan-usage` 为 `enabled: true`、`fiberPhase: "active"`。**真机页面刷新后的外观与 `openBundle` 真实跳转仍未人工确认**。
+- 本地安装/生效：Desktop profile 通过 `link:` 指向本目录。本轮 DSH 升级到 **0.4.0-rc.1** 后，`plugin_manager set_bundle enabled=true target=dsh-token-plan-usage` 返回 `application: "applied"`、`changed: false`、`warnings: []`；`list_bundles` 中 `dsh-token-plan-usage` 为 `1.3.1`、`enabled: true`、`installed: true`、`rows` 1 条、无 `incompatible-version`；`list_plugins` 中 `include:dsh-token-plan-usage` 为 `enabled: true`、`fiberPhase: "active"`；客户端 `Slots` 中 `shell.overlay` 的 `dsh-token-plan-usage-card` 与 `plugins.bundle.config` 的 `dsh-token-plan-usage` 均 `active: true`；宿主三条路由经 `curl` 探测已注册（未认证返回 401，未注册路径返回 404）。**真机窗口截图/人工外观确认本次受 CUA 授权超时限制未完成**（本轮无客户端代码改动；外观仍以真实 Chrome 夹具为准）。
 - 仓库：CI 使用 Node `24.22.3`；`package.json files` 已包含 `docs/`；`Harness-Usage-V4.html` 为 V4 设计原型（已入库，不是运行时依赖，也不在 npm `files` 列表中）。
 
 > 历史：v1.2.0 及更早的「当前状态」已压缩为下方历史章节引用（`v1.2.0 兼容 DSH 0.3.0-rc.2`、`v1.0.2 修复`、`历史（v0.2.0 时代，已完成）` 以及各轮 UI 迭代记录），内容不删除。
 
+## DSH 0.4.0-rc.1 重新适配（本轮）
+
+- [x] **阻断定位**：升级到 DSH `0.4.0-rc.1` 后，`list_bundles` 中 `dsh-token-plan-usage` 1.3.0 报 `incompatible-version`（`engines.dsh: ^0.3.0-rc.2` vs `runtimeVersion: 0.4.0-rc.1`），`rows: []`、`Config.listConfigs` 无挂载条目；插件未加载。
+- [x] **升级指南核对**：读 0.4.0-rc.1 安装内 `docs/upgrade-guide/README.md` 自 `v0.3.0-rc.2` → `v0.4.0-alpha.3` 的全部条目；本插件使用的 Host 接口（`webServer.register` / `getOrigin`、`credentials.resolve/set`、`deepseekAccount.getBalance`、`llm.listProviders`、`profileContext.installAnchor`）与 Client 接口（`shell.overlay`、`plugins.bundle.config`、`settings.launcher` 锚点、`locale`、`slots.inject/register`、`pluginNavigation.openBundle`、`layout.selectPanel`、`window.__ModuleLoader__.load`）在 0.4 源码中复核签名未变；`llm.listProviders()` 仍返回 `{id,name}`，FishLogo 路径一致。未命中本插件的指南项（`std:timer`、`client-commands`、`workspace` 等）不适用，未改对应代码。
+- [x] **版本声明与文档**：`package.json` 升为 `1.3.1`、`engines.dsh` 改为 `^0.4.0-rc.1`（`engines.node` 保持 `^24.22.3 || >=26.13.1`）；README（中英）/GUIDE 兼容性基线改为 `0.4.0-rc.1` → `0.4.x`，当前版本 1.3.1；THIRD_PARTY_NOTICES 的 FishLogo 来源版本标注更新为 `0.4.0-rc.1`（几何与 0.3.0-rc.4 相同）。测试中的账号客户端版本改 0.4.0-rc.1，metadata 断言 `engines.dsh === "^0.4.0-rc.1"`。
+- [x] **实测生效**：`plugin_manager set_bundle enabled=true target=dsh-token-plan-usage` → `application: "applied"`、`warnings: []`；`list_bundles` 显示 1.3.1 enabled/installed、rows 恢复、无 error；`list_plugins` 中 `include:dsh-token-plan-usage` 无 `incompatible-version` 且 `fiberPhase: "active"`；Client `Slots` 中 `shell.overlay` 的 `dsh-token-plan-usage-card` 与 `plugins.bundle.config` 的 `dsh-token-plan-usage` 均 `active: true`；`curl` 直连 Web GUI 探测 `/dsh-token-plan-usage/config` 与 `/usage` 返回 401（路由已注册、auth required 生效），未注册路径返回 404。
+- [x] **测试**：全量 `node --test` = **220 tests / 220 pass / 0 fail**；`node --check lib/*.js`、`git diff --check` 通过。客户端代码本轮无改动（生成产物仍与 1.3.0 的客户端一致），真实 Chrome 夹具结果继续有效。
+- [ ] **真机窗口截取**：本会话 `cua.getApp('com.deepseek.dsh')` 审批超时（`APP_ACCESS_TIMED_OUT`），未能在 DSH 窗口内截图/点按核对 0.4 的视觉；无界面输入。已用槽位占用、路由探测与源码复核替代，建议刷新页面后人工看一眼。
+
 ## V4 设计稿改造（本轮）
 
-**结论**：客户端、主机 v4 配置模型、测试与真实浏览器夹具均已完成；版本 `1.3.0`；仅剩真机刷新确认与提交/推送。
+**结论**：客户端、主机 v4 配置模型、测试与真实浏览器夹具均已完成；版本 `1.3.0`（随后 1.3.1 适配 DSH 0.4.0-rc.1）。
 
 ### 已做项
 
@@ -30,7 +39,7 @@
 - [x] **主机 v4 配置模型**（`lib/index.js`）：`DISPLAY_VERSION=4`、`RING_MAX=3`、`BALANCE_DEFAULT_REF=100`、`ALERT_DEFAULT_BELOW=10`、`ALERT_DEFAULT_CASH_BELOW=5`、`ALERT_DEFAULT_COLOR=""`；`normalizeDisplayState` 规范 `{plans, ringMode, ringPlan, slots, fullRefs, alertsEnabled, alertBelow, alertCashBelow, alertColor}`；旧 v1–v3 文件迁移（`rings/ringCount/ring/iconPlanId`、同套餐=fixed/跨套餐=custom、旧 `capacity`→`fullRefs`、旧 `alertBelow=0`→`alertsEnabled:false`、旧 4 槽截断 3，读取时不回写）；`previewDisplayState`（≤3 槽、不注入默认套餐、输出 v4 display）；`createUsageHandler` 探测 `display.plans ∪ display.slots[].planId`，预览取 `previewDisplayState`；`createConfigHandler` GET 返回 `ringLimit + plans + selected`，POST 合并语义 + 校验错误码 `plans/ring-mode/ring-plan/ring/ring-count(+ringLimit)/full-ref/alert-enabled/alert-below/alert-cash/alert-color`，400 不写盘，写 `{version:4,...normalized}`；保留旧 POST 兼容（无 slots 但带 ringCount/rings/ring/alertBelow/alertColor → 转 v4 活动槽位；无 slots 且无旧环字段 → v4 局部合并保留当前 slots；旧错误码保留）；保留三条路由的 owner-only 守卫。
 - [x] **测试**：全量 `node --test` **220 tests / 220 pass / 0 fail**（`client-usage` 58 项由 lead 重写；`ring` 20 / `routes` 45 由 host-dev 重写与新增；其余 `plans` 49、`usage` 20、`config` 17、`metadata` 7、`apply` 4）；`node --check lib/*.js` 通过。覆盖：v4 常量/迁移/fixed-custom/fullRefs/三槽上限/双阈值与颜色/预览/错误码/旧 POST 兼容/owner 守卫/客户端格式化与渲染树契约/设置页拖拽键盘排序/实时预览（干净不覆盖、dirty 才预览）/保存回读/强制刷新排队。
 - [x] **真实浏览器夹具**（`/tmp/tpu-preview/`，非仓库）：真实 Chrome（Playwright headless，1440×960 @2x，zh-CN，Asia/Shanghai）加载项目当前 `lib/client.js`（每次请求现读磁盘，`report.json` 记录 sha256），mock DSH 深色外壳 + 宿主路由；`/tmp/tpu-preview/shots/` 下 **18 张 PNG** 全部 PASS：核心 01–08（初始、触发 hover 提示、弹层、行 hover 精确时间、设置页、数字字段 focus/非法红框、草稿 dirty、低额度变红）+ 扩展 09–17（自定义模式、添加指标、移除指标、拖拽中/拖拽后、保存成功、Xiaomi 设置/弹层/缺 Cookie、limited 0% 弹层）。`report.json`（finishedAt 2026-12-20T08:08:16Z）：对最终客户端 sha256 `02429079…`（139,071 B，mtime 16:06:35），**console errors 0 / warnings 0、pageerror 0、requestfailed 0、HTTP≥400 0、React error 0、fixture error 0、missing i18n 0**、`coreOk=true`、`hardErrors=false`；01 初始 `state.preview=null`（干净不覆盖）、07 dirty `preview.display.alertBelow=15`。夹具局限：不挂 `apply(ctx)`、不验证 `pluginNavigation`/`layout` 真实跳转；`openSettings` 用替身记录调用（`05-settings` 与 `01-initial` 同图属预期）；mock 路由不做真实字段校验、不落盘。另有一次性补测：`/tmp/tpu-preview/verify-review-fixes.py` 与 `shots/narrow-600.png`、`narrow-820.png`。
-- [x] **文档同步**：`README.md` / `README.en.md`（产品化、亮点/配置/口径/兼容/安全）、`docs/GUIDE.md`（界面、设置页、v4 配置与迁移/校验/预览、排错）、`docs/quotas.md`（UI 归一化）、`PROGRESS.md`（本节）；`package.json` 升至 `1.3.0`、`locale/*.json` meta 描述由 lead 同步。
+- [x] **文档同步**：`README.md` / `README.en.md`（产品化、亮点/配置/口径/兼容/安全）、`docs/GUIDE.md`（界面、设置页、v4 配置与迁移/校验/预览、排错）、`docs/quotas.md`（UI 归一化）、`PROGRESS.md`（本节）；`package.json` 升至 `1.3.0`（DSH 0.4 适配轮再升 1.3.1）、`locale/*.json` meta 描述由 lead 同步。
 
 ### 徽标微调（追加轮）
 
@@ -44,7 +53,7 @@
 
 - [x] `LICENSE` 替换为官方 **MIT + NO CLAUDE License (MITNC-1.0)** 全文：源自 `the-shop/mitnc` 的 `v1.0` LICENSE，仅按上游说明把 `Copyright (c) 2026 The Shop` 改为 `Copyright (c) 2026 kongyuna`（88 行，SPDX `LicenseRef-MITNC-1.0`，含 Section 2 NO CLAUDE EXCLUSION 与 TDM 保留）。`package.json` 的 `license` 改为 `SEE LICENSE IN LICENSE`。
 - [x] `README.md` / `README.en.md` 增加 MITNC-1.0 徽章与许可章节；`docs/GUIDE.md`「许可与署名」改写为 MITNC-1.0 说明 + 第三方 MIT 部分继续遵循 MIT。注：`the-shop/mitnc` 上游当前已推出 MITNC-1.1（No Capture）；本项目按用户要求采用 **MIT + NO CLAUDE 的 MITNC-1.0** 冻结文本。
-- [x] `THIRD_PARTY_NOTICES.md` 重写并保留第三方 MIT 全文与版权人：dsh-opencode-go-plus（MIT, dsh-opencode-go-plus contributors）+ DeepSeek Harness `FishLogo`（`@deepseek-ai/dsh-client-ui-primitives@0.3.0-rc.4`，MIT, Copyright (c) 2026 DeepSeek）；更正旧文「No … logo is bundled」的表述：DeepSeek 鲸鱼来自官方 FishLogo 几何，OpenCode 方形为自绘，Xiaomi/MiMo 未打包 logo。
+- [x] `THIRD_PARTY_NOTICES.md` 重写并保留第三方 MIT 全文与版权人：dsh-opencode-go-plus（MIT, dsh-opencode-go-plus contributors）+ DeepSeek Harness `FishLogo`（`@deepseek-ai/dsh-client-ui-primitives@0.4.0-rc.1`，MIT, Copyright (c) 2026 DeepSeek）；更正旧文「No … logo is bundled」的表述：DeepSeek 鲸鱼来自官方 FishLogo 几何，OpenCode 方形为自绘，Xiaomi/MiMo 未打包 logo。
 - [x] `test/metadata.test.js`：`package.json` license 断言改为 `SEE LICENSE IN LICENSE`；新增 MITNC-1.0 条文/版权人/第三方 MIT 通知与 README 许可引用断言（metadata 7 项）。全量 **220 pass / 0 fail**。
 
 ### 独立审查与修复（ux-reviewer，task-5）
