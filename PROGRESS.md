@@ -2,7 +2,7 @@
 
 ## 当前状态（压缩摘要，供新会话直接接手）
 
-- 项目：`01_Projects 项目/dsh-token-plan-usage`；版本 `1.3.0`（V4 改造轮；未打 tag、未提交/未推送；最近 tag `v1.0.2`）。
+- 项目：`01_Projects 项目/dsh-token-plan-usage`；版本 `1.3.0`（V4 改造轮 + 徽标/许可更新；已推送至 origin/main：功能提交 `0b0fe63`；未打新 tag；最近 tag `v1.0.2`）。
 - 功能（V4）：侧栏账号行右侧 42px 圆形按钮 + 30px 圆环，常驻 1–3 个指标（单环 / 上弧+下弧 / 外环+中环+内环）；悬停/聚焦显示多行提示（按环位、槽位名开头、跨套餐带套餐名）；点击打开 334px 弹层（按「展开时显示的套餐」分组、`套餐用量 | 剩余 | 重置时间`、相对倒计时、悬停/聚焦精确重置时间气泡、页脚「更新于 HH:MM」+「用量设置 ›」跳转插件详情页）。
 - 设置页（`plugins.bundle.config` 槽位，`#202124` 面板）：固定套餐 / 自定义指标分段模式；常驻指标列表可拖拽/方向键排序、添加、移除、交换；展开套餐复选 + 余额套餐「满环参考值」；低额度提醒开关 + 周期阈值 + 余额阈值 + 颜色；还原 / 保存设置；**未保存草稿（dirty）实时驱动真实侧栏圆环/提示/弹层**，干净时由真实 store 状态接管，未保存离开即回退；不再有独立预览卡。
 - 配置（v4）：`~/.dsh/dsh-token-plan-usage.json`，`version: 4`；字段 `plans / ringMode / ringPlan / slots / fullRefs / alertsEnabled / alertBelow / alertCashBelow / alertColor`；旧 v1–v3 读取时迁移（同套餐=fixed、跨套餐=custom、旧 capacity→fullRefs、旧 `alertBelow:0`→提醒关、旧 4 槽截断为 3），不自动回写，下次保存写 v4。POST `/config` 校验错误码 `plans / ring-mode / ring-plan / ring / ring-count / full-ref / alert-enabled / alert-below / alert-cash / alert-color`；保留旧 POST 兼容；`/usage?preview=1&plans=…&ring=…` 仍可用（≤3 槽）。
@@ -66,7 +66,7 @@
 - [ ] **真机刷新确认**：在运行中的 DSH 页面刷新后，人工确认侧栏 42px 触发与 30px 圆环、悬浮提示、334px 弹层、精确时间气泡、设置页新面板与实时预览的实际外观/交互。本轮**没有**做真机 DSH 外观验证（仅单测 + 真实浏览器夹具 + `plugin_manager set_bundle` 重组合返回 applied）；不要写成「已验证真机」。若刷新后设置页仍像旧版，说明运行中的宿主仍加载旧模块，请在插件页关闭再启用本插件或重启 DSH。
 - [ ] **真机「用量设置 ›」跳转**：`pluginNavigation.openBundle("dsh-token-plan-usage")` 回退 `layout.selectPanel("plugins")` 的真实路由路径未在真机验证（夹具只证明按钮调用 `openSettings`；`pluginNavigation` 属宿主能力）。
 - [ ] **真实数据刷新**：依赖真实凭据的 OpenCode Go / Xiaomi / DeepSeek 线上读数与 DeepSeek 账号钱包路径本轮未实测（API Key 成功路径仍由 fixture 覆盖，现有 Key 无效）。
-- [ ] **未提交/未推送/未打 tag**：工作区改动与 `Harness-Usage-V4.html` 未提交；待用户确认后推送与打 tag。
+- [x] **已提交并推送**：功能/许可提交 `0b0fe63` 已推送至 `origin/main`（2026-12-27），含 `Harness-Usage-V4.html` 设计原型；GitHub Actions `test`（run `52080025103`）成功。工作区干净；未打新 tag、未建 Release。
 
 ## v1.2.0 兼容 DSH 0.3.0-rc.2（历史轮）
 
