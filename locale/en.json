@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Token Plan Usage",
-    "description": "Read-only remaining usage for OpenCode Go, DeepSeek, Xiaomi token plans, with a configurable ring and card."
+    "description": "See remaining quota, balances and reset times for OpenCode Go, DeepSeek and Xiaomi plans from a sidebar ring; drag to configure pinned metrics, popup plans, full-ring references and low-balance alerts."
   }
 }

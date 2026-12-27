@@ -35,9 +35,28 @@ test("engines require the current DSH 0.3 line and its bundled Node runtime", as
 	const manifest = await readJSON(new URL("../package.json", import.meta.url));
 	assert.equal(manifest.engines.node, "^24.22.3 || >=26.13.1");
 	assert.equal(manifest.engines.dsh, "^0.3.0-rc.2");
-	assert.equal(manifest.license, "MIT");
+	assert.equal(manifest.license, "SEE LICENSE IN LICENSE");
 	assert.match(manifest.repository, /kongyuna\/dsh-token-plan-usage/);
 	assert.equal(manifest.private, true);
+});
+
+test("LICENSE is the MIT + NO CLAUDE License (MITNC-1.0) and third-party MIT notices are kept", async () => {
+	const license = await readFile(new URL("../LICENSE", import.meta.url), "utf8");
+	assert.match(license, /^MIT \+ NO CLAUDE License \(MITNC-1\.0\)/);
+	assert.match(license, /SPDX-License-Identifier: LicenseRef-MITNC-1\.0/);
+	assert.match(license, /NO CLAUDE EXCLUSION AND RESERVATION OF RIGHTS/);
+	assert.match(license, /Copyright \(c\) 2026 kongyuna/);
+	assert.doesNotMatch(license, /Copyright \(c\) 2026 The Shop/);
+	const notices = await readFile(new URL("../THIRD_PARTY_NOTICES.md", import.meta.url), "utf8");
+	assert.match(notices, /MIT \+ NO CLAUDE License \(MITNC-1\.0\)/);
+	assert.match(notices, /Permission is hereby granted, free of charge/);
+	assert.match(notices, /DeepSeek/);
+	assert.match(notices, /FishLogo/);
+	for (const locale of ["README.md", "README.en.md"]) {
+		const text = await readFile(new URL(`../${locale}`, import.meta.url), "utf8");
+		assert.match(text, /MITNC-1\.0/);
+		assert.match(text, /THIRD_PARTY_NOTICES\.md/);
+	}
 });
 
 test("plugin manager metadata exists in both locales", async () => {

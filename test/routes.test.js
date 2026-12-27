@@ -105,6 +105,12 @@ function plansFor(config = PLAN_CONFIG) {
 	return planDescriptors(Config(config));
 }
 
+const ROLLING = { planId: "opencode-go", metric: "rolling" };
+const WEEKLY = { planId: "opencode-go", metric: "weekly" };
+const MONTHLY = { planId: "opencode-go", metric: "monthly" };
+const BALANCE = { planId: "deepseek", metric: "balance" };
+const BALANCE_100 = { ...BALANCE, capacity: 100 };
+
 // ── usage route ───────────────────────────────────────────────────────────
 
 test("usage route renders the selected plan with its configured window order", async () => {
@@ -134,11 +140,10 @@ test("usage route renders the selected plan with its configured window order", a
 	assert.equal(res.body.plans[0].id, "opencode-go");
 	assert.deepEqual(res.body.plans[0].windows.map((window) => window.key), ["rolling", "weekly", "monthly"]);
 	assert.deepEqual(res.body.display.plans, ["opencode-go"]);
-	assert.equal(res.body.display.ringCount, 2);
-	assert.deepEqual(res.body.display.ring, [
-		{ planId: "opencode-go", metric: "rolling" },
-		{ planId: "opencode-go", metric: "weekly" }
-	]);
+	assert.equal(res.body.display.ringMode, "fixed");
+	assert.equal(res.body.display.ringPlan, "opencode-go");
+	assert.deepEqual(res.body.display.slots, [ROLLING, WEEKLY, MONTHLY]);
+	assert.deepEqual(res.body.display.fullRefs, { deepseek: 100 });
 	assert.ok(!JSON.stringify(res.body).includes("sk-open"));
 	assert.ok(!JSON.stringify(res.body).includes("sk-deep"));
 	assert.ok(!JSON.stringify(res.body).includes(COOKIE));
@@ -157,7 +162,7 @@ test("usage route can select the DeepSeek balance plan", async () => {
 	const res = fakeRes();
 	await handler(fakeRequest(), res);
 	assert.equal(res.body.plans[0].id, "deepseek");
-	assert.deepEqual(res.body.display.ring[0], { planId: "deepseek", metric: "balance" });
+	assert.deepEqual(res.body.display.slots, [BALANCE_100]);
 	assert.deepEqual(res.body.plans[0].windows, [{ key: "balance", kind: "amount", amount: 110, currency: "CNY", granted: 10, toppedUp: 100 }]);
 });
 
@@ -180,7 +185,7 @@ test("usage route prefers the signed-in DeepSeek account and skips the API key",
 	});
 	const res = fakeRes();
 	await handler(fakeRequest(), res);
-	assert.deepEqual(res.body.display.ring[0], { planId: "deepseek", metric: "balance" });
+	assert.deepEqual(res.body.display.slots, [BALANCE_100]);
 	const view = res.body.plans[0];
 	assert.equal(view.id, "deepseek");
 	assert.equal(view.status, "ok");
@@ -342,10 +347,9 @@ test("usage route falls back to the first visible plan when the saved plan leave
 	await handler(fakeRequest(), res);
 	assert.deepEqual(res.body.plans.map((plan) => plan.id), ["opencode-go", "deepseek"]);
 	assert.deepEqual(res.body.display.plans, ["opencode-go", "deepseek"]);
-	assert.deepEqual(res.body.display.ring, [
-		{ planId: "opencode-go", metric: "rolling" },
-		{ planId: "opencode-go", metric: "weekly" }
-	]);
+	assert.equal(res.body.display.ringMode, "fixed");
+	assert.equal(res.body.display.ringPlan, "opencode-go");
+	assert.deepEqual(res.body.display.slots, [ROLLING, WEEKLY, MONTHLY]);
 });
 
 test("config route lists scoped plans, metrics and the saved selection", async () => {
@@ -364,14 +368,14 @@ test("config route lists scoped plans, metrics and the saved selection", async (
 	assert.deepEqual(res.body.plans.find((plan) => plan.id === "opencode-go").metrics, ["rolling", "weekly", "monthly"]);
 	assert.deepEqual(res.body.plans.find((plan) => plan.id === "deepseek").metrics, ["balance"]);
 	assert.deepEqual(res.body.selected.plans, ["deepseek"]);
-	assert.equal(res.body.selected.ringCount, 2);
-	assert.deepEqual(res.body.selected.ring, [
-		{ planId: "deepseek", metric: "balance" },
-		{ planId: "opencode-go", metric: "rolling" }
-	]);
+	assert.equal(res.body.selected.ringMode, "fixed");
+	assert.equal(res.body.selected.ringPlan, "deepseek");
+	assert.deepEqual(res.body.selected.slots, [BALANCE_100]);
+	assert.deepEqual(res.body.selected.fullRefs, { deepseek: 100 });
+	assert.equal(res.body.ringLimit, 3);
 });
 
-test("config route saves a valid ordered metric list", async () => {
+test("config route saves a valid plan selection with the default v4 ring", async () => {
 	let saved = null;
 	const handler = createConfigHandler({
 		plans: plansFor(),
@@ -389,15 +393,19 @@ test("config route saves a valid ordered metric list", async () => {
 	}), res);
 	assert.equal(res.body.ok, true);
 	assert.deepEqual(res.body.selected.plans, ["opencode-go"]);
-	assert.equal(res.body.selected.ringCount, 2);
-	assert.deepEqual(res.body.selected.ring, [
-		{ planId: "opencode-go", metric: "rolling" },
-		{ planId: "opencode-go", metric: "weekly" }
-	]);
+	assert.equal(res.body.selected.ringMode, "fixed");
+	assert.equal(res.body.selected.ringPlan, "opencode-go");
+	assert.deepEqual(res.body.selected.slots, [ROLLING, WEEKLY, MONTHLY]);
+	assert.deepEqual(res.body.selected.fullRefs, { deepseek: 100 });
 	assert.deepEqual(saved.plans, ["opencode-go"]);
-	// v3 adds the alert preference; an unsent one keeps the defaults.
-	assert.equal(saved.version, 3);
+	// v4 writes the full canonical state; omitted fields keep the defaults.
+	assert.equal(saved.version, 4);
+	assert.equal(saved.ringMode, "fixed");
+	assert.equal(saved.ringPlan, "opencode-go");
+	assert.deepEqual(saved.slots, [ROLLING, WEEKLY, MONTHLY]);
+	assert.equal(saved.alertsEnabled, true);
 	assert.equal(saved.alertBelow, 10);
+	assert.equal(saved.alertCashBelow, 5);
 	assert.equal(saved.alertColor, "");
 });
 
@@ -406,12 +414,21 @@ test("the saved display state carries the alert preference with safe defaults", 
 	// Older v2 files have no alert fields: the defaults apply and 0..100 holds.
 	assert.equal(normalizeDisplayState({}, scope).alertBelow, 10);
 	assert.equal(normalizeDisplayState({}, scope).alertColor, "");
+	assert.equal(normalizeDisplayState({}, scope).alertsEnabled, true);
+	assert.equal(normalizeDisplayState({}, scope).alertCashBelow, 5);
 	assert.equal(normalizeDisplayState({ alertBelow: 30, alertColor: "#FF0000" }, scope).alertBelow, 30);
 	assert.equal(normalizeDisplayState({ alertBelow: 30, alertColor: "#FF0000" }, scope).alertColor, "#ff0000");
+	// A v3 file disabled alerts with alertBelow === 0; v4 reads that as the toggle off.
+	const legacyOff = normalizeDisplayState({ alertBelow: 0 }, scope);
+	assert.equal(legacyOff.alertsEnabled, false);
+	assert.equal(legacyOff.alertBelow, 0);
 	// Out-of-range or malformed values fall back instead of breaking the card.
 	assert.equal(normalizeDisplayState({ alertBelow: -5 }, scope).alertBelow, 10);
 	assert.equal(normalizeDisplayState({ alertBelow: 101 }, scope).alertBelow, 10);
 	assert.equal(normalizeDisplayState({ alertBelow: 2.5 }, scope).alertBelow, 10);
+	assert.equal(normalizeDisplayState({ alertCashBelow: -1 }, scope).alertCashBelow, 5);
+	assert.equal(normalizeDisplayState({ alertCashBelow: 101 }, scope).alertCashBelow, 5);
+	assert.equal(normalizeDisplayState({ alertsEnabled: "yes" }, scope).alertsEnabled, true);
 	assert.equal(normalizeDisplayState({ alertColor: "#12345" }, scope).alertColor, "");
 	assert.equal(normalizeDisplayState({ alertColor: "red" }, scope).alertColor, "");
 	assert.equal(normalizeAlert({ alertColor: " #0f0 " }).alertColor, "#0f0");
@@ -444,6 +461,9 @@ test("config route saves the alert threshold and colour", async () => {
 	assert.equal(res.statusCode, 200);
 	assert.equal(saved.alertBelow, 15);
 	assert.equal(saved.alertColor, "#abc");
+	assert.equal(saved.version, 4);
+	assert.equal(saved.alertsEnabled, true);
+	assert.equal(saved.alertCashBelow, 5);
 	assert.equal(res.body.selected.alertBelow, 15);
 	// A save that omits the alert fields keeps the stored preference.
 	const keep = fakeRes();
@@ -684,12 +704,326 @@ test("config route saves multiple plans and a separate ring selection", async ()
 			ring: [{ planId: "deepseek", metric: "balance", capacity: 200 }]
 		})
 	}), res);
-	// A one-entry ring is a one-segment ring; the preset is stored under its own count.
+	// A one-entry legacy ring becomes the fixed one-slot v4 ring for DeepSeek,
+	// and its capacity migrates into fullRefs.
 	assert.deepEqual(saved.plans, ["opencode-go", "deepseek"]);
-	assert.equal(saved.ringCount, 1);
-	assert.deepEqual(saved.rings["1"], [{ planId: "deepseek", metric: "balance", capacity: 200 }]);
-	assert.equal(res.body.selected.ringCount, 1);
-	assert.deepEqual(res.body.selected.ring, [{ planId: "deepseek", metric: "balance", capacity: 200 }]);
+	assert.equal(saved.version, 4);
+	assert.equal(saved.ringMode, "fixed");
+	assert.equal(saved.ringPlan, "deepseek");
+	assert.deepEqual(saved.slots, [{ planId: "deepseek", metric: "balance", capacity: 200 }]);
+	assert.deepEqual(saved.fullRefs, { deepseek: 200 });
+	assert.equal("ringCount" in saved, false);
+	assert.equal("rings" in saved, false);
+	const { version: _version, ...selected } = saved;
+	assert.deepEqual(res.body.selected, selected);
+});
+
+test("config route saves the full v4 model and GET reads it back", async () => {
+	let saved = null;
+	const handler = createConfigHandler({
+		plans: plansFor(),
+		listProviders: () => ["opencode-go", "deepseek-official"],
+		readDisplay: () => saved ?? {},
+		writeDisplay: (state) => {
+			saved = state;
+		},
+		getOrigin: () => "http://127.0.0.1:61830"
+	});
+	const expected = {
+		plans: ["opencode-go", "deepseek"],
+		ringMode: "custom",
+		ringPlan: "opencode-go",
+		slots: [MONTHLY, { planId: "deepseek", metric: "balance", capacity: 250 }, ROLLING],
+		fullRefs: { deepseek: 250 },
+		alertsEnabled: false,
+		alertBelow: 20,
+		alertCashBelow: 8,
+		alertColor: "#abc"
+	};
+	const res = fakeRes();
+	await handler(fakeRequest({
+		method: "POST",
+		headers: { origin: "http://127.0.0.1:61830", "content-type": "application/json" },
+		body: JSON.stringify({
+			...expected,
+			alertColor: "#AbC"
+		})
+	}), res);
+	assert.equal(res.statusCode, 200);
+	assert.equal(res.body.ok, true);
+	assert.deepEqual(res.body.selected, expected);
+	assert.deepEqual(saved, { version: 4, ...expected });
+	for (const legacy of ["ring", "rings", "ringCount"]) assert.equal(legacy in saved, false, legacy);
+
+	// A later GET reads the same v4 state back unchanged.
+	const get = fakeRes();
+	await handler(fakeRequest({ method: "GET" }), get);
+	assert.equal(get.statusCode, 200);
+	assert.deepEqual(get.body.selected, expected);
+	assert.equal(get.body.ringLimit, 3);
+});
+
+test("config route derives the ring mode from explicit slots when omitted", async () => {
+	const freshHandler = () => {
+		let saved = null;
+		return {
+			get saved() {
+				return saved;
+			},
+			handler: createConfigHandler({
+				plans: plansFor(),
+				listProviders: () => ["opencode-go", "deepseek-official"],
+				readDisplay: () => saved ?? {},
+				writeDisplay: (state) => {
+					saved = state;
+				},
+				getOrigin: () => "http://127.0.0.1:61830"
+			})
+		};
+	};
+	const post = async (handler, body) => {
+		const res = fakeRes();
+		await handler(fakeRequest({
+			method: "POST",
+			headers: { origin: "http://127.0.0.1:61830", "content-type": "application/json" },
+			body: JSON.stringify(body)
+		}), res);
+		return res;
+	};
+
+	// Slots from one plan with no ringMode: fixed, and ringPlan follows the slots.
+	const single = freshHandler();
+	const fixedRes = await post(single.handler, { plans: ["deepseek"], slots: [BALANCE] });
+	assert.equal(fixedRes.statusCode, 200);
+	assert.equal(fixedRes.body.selected.ringMode, "fixed");
+	assert.equal(fixedRes.body.selected.ringPlan, "deepseek");
+	assert.deepEqual(fixedRes.body.selected.slots, [BALANCE_100]);
+	assert.equal(single.saved.version, 4);
+
+	// Slots across plans with no ringMode: custom, remembering the saved fixed plan.
+	const mixed = freshHandler();
+	const customRes = await post(mixed.handler, { plans: ["opencode-go", "deepseek"], slots: [WEEKLY, BALANCE] });
+	assert.equal(customRes.statusCode, 200);
+	assert.equal(customRes.body.selected.ringMode, "custom");
+	assert.equal(customRes.body.selected.ringPlan, "opencode-go");
+	assert.deepEqual(customRes.body.selected.slots, [WEEKLY, BALANCE_100]);
+});
+
+test("config route merges omitted v4 fields with the saved state", async () => {
+	let saved = {
+		plans: ["opencode-go", "deepseek"],
+		ringMode: "custom",
+		ringPlan: "opencode-go",
+		slots: [WEEKLY, BALANCE_100],
+		fullRefs: { deepseek: 100 },
+		alertsEnabled: true,
+		alertBelow: 10,
+		alertCashBelow: 5,
+		alertColor: ""
+	};
+	const handler = createConfigHandler({
+		plans: plansFor(),
+		listProviders: () => ["opencode-go", "deepseek-official"],
+		readDisplay: () => saved,
+		writeDisplay: (state) => {
+			saved = state;
+		},
+		getOrigin: () => "http://127.0.0.1:61830"
+	});
+	// An alert-only save keeps the slots, mode and refs.
+	const alertRes = fakeRes();
+	await handler(fakeRequest({
+		method: "POST",
+		headers: { origin: "http://127.0.0.1:61830", "content-type": "application/json" },
+		body: JSON.stringify({ plans: ["opencode-go", "deepseek"], alertBelow: 30 })
+	}), alertRes);
+	assert.equal(alertRes.statusCode, 200);
+	assert.equal(alertRes.body.selected.ringMode, "custom");
+	assert.deepEqual(alertRes.body.selected.slots, [WEEKLY, BALANCE_100]);
+	assert.equal(alertRes.body.selected.alertBelow, 30);
+	assert.equal(saved.alertBelow, 30);
+
+	// Saving a new ref updates the capacity of an existing balance slot and
+	// leaves the other alert/slot fields alone.
+	const refRes = fakeRes();
+	await handler(fakeRequest({
+		method: "POST",
+		headers: { origin: "http://127.0.0.1:61830", "content-type": "application/json" },
+		body: JSON.stringify({ plans: ["opencode-go", "deepseek"], fullRefs: { deepseek: 400 } })
+	}), refRes);
+	assert.equal(refRes.statusCode, 200);
+	assert.deepEqual(refRes.body.selected.fullRefs, { deepseek: 400 });
+	assert.deepEqual(refRes.body.selected.slots, [WEEKLY, { planId: "deepseek", metric: "balance", capacity: 400 }]);
+	assert.equal(refRes.body.selected.alertBelow, 30);
+});
+
+test("config route switches to fixed mode and seeds the ring when slots are omitted", async () => {
+	let saved = {
+		plans: ["opencode-go", "deepseek"],
+		ringMode: "custom",
+		ringPlan: "opencode-go",
+		slots: [WEEKLY, BALANCE_100],
+		fullRefs: { deepseek: 250 },
+		alertsEnabled: true,
+		alertBelow: 10,
+		alertCashBelow: 5,
+		alertColor: ""
+	};
+	const handler = createConfigHandler({
+		plans: plansFor(),
+		listProviders: () => ["opencode-go", "deepseek-official"],
+		readDisplay: () => saved,
+		writeDisplay: (state) => {
+			saved = state;
+		},
+		getOrigin: () => "http://127.0.0.1:61830"
+	});
+	const res = fakeRes();
+	await handler(fakeRequest({
+		method: "POST",
+		headers: { origin: "http://127.0.0.1:61830", "content-type": "application/json" },
+		body: JSON.stringify({ plans: ["deepseek"], ringMode: "fixed", ringPlan: "deepseek" })
+	}), res);
+	assert.equal(res.statusCode, 200);
+	assert.equal(res.body.selected.ringMode, "fixed");
+	assert.equal(res.body.selected.ringPlan, "deepseek");
+	assert.deepEqual(res.body.selected.slots, [{ planId: "deepseek", metric: "balance", capacity: 250 }]);
+	assert.deepEqual(res.body.selected.fullRefs, { deepseek: 250 });
+});
+
+test("config route rejects invalid v4 fields without writing", async () => {
+	let writes = 0;
+	const handler = createConfigHandler({
+		plans: plansFor(),
+		listProviders: () => ["opencode-go", "deepseek-official"],
+		readDisplay: () => ({}),
+		writeDisplay: () => {
+			writes += 1;
+		},
+		getOrigin: () => "http://127.0.0.1:61830"
+	});
+	const base = { plans: ["opencode-go", "deepseek"], ringMode: "custom", ringPlan: "opencode-go", slots: [ROLLING] };
+	const cases = [
+		[{ ringMode: "auto" }, "ring-mode"],
+		[{ ringMode: null }, "ring-mode"],
+		[{ ringPlan: "xiaomi-mimo" }, "ring-plan"],
+		[{ ringPlan: null }, "ring-plan"],
+		[{ ringPlan: 42 }, "ring-plan"],
+		[{ slots: "rolling" }, "ring"],
+		[{ slots: null }, "ring"],
+		[{ slots: [null] }, "ring"],
+		[{ slots: [{ planId: "nope", metric: "x" }] }, "ring"],
+		[{ slots: [{ planId: "deepseek", metric: "rolling" }] }, "ring"],
+		[{ slots: [ROLLING, ROLLING] }, "ring"],
+		[{ slots: [] }, "ring-count", 3],
+		[{ slots: [ROLLING, WEEKLY, MONTHLY, BALANCE] }, "ring-count", 3],
+		[{ ringMode: "fixed", ringPlan: "opencode-go", slots: [ROLLING, BALANCE] }, "ring"],
+		[{ ringMode: "fixed", ringPlan: "deepseek", slots: [BALANCE, ROLLING] }, "ring-count", 1],
+		[{ ringMode: "fixed", ringPlan: "deepseek", slots: [ROLLING] }, "ring"],
+		[{ fullRefs: null }, "full-ref"],
+		[{ fullRefs: [] }, "full-ref"],
+		[{ fullRefs: "100" }, "full-ref"],
+		[{ fullRefs: { deepseek: 0 } }, "full-ref"],
+		[{ fullRefs: { deepseek: -5 } }, "full-ref"],
+		[{ fullRefs: { deepseek: 1e9 + 1 } }, "full-ref"],
+		[{ fullRefs: { deepseek: "200" } }, "full-ref"],
+		[{ fullRefs: { deepseek: null } }, "full-ref"],
+		[{ alertsEnabled: "yes" }, "alert-enabled"],
+		[{ alertsEnabled: 1 }, "alert-enabled"],
+		[{ alertBelow: 101 }, "alert-below"],
+		[{ alertBelow: -1 }, "alert-below"],
+		[{ alertBelow: 2.5 }, "alert-below"],
+		[{ alertBelow: "10" }, "alert-below"],
+		[{ alertCashBelow: 101 }, "alert-cash"],
+		[{ alertCashBelow: -1 }, "alert-cash"],
+		[{ alertCashBelow: 2.5 }, "alert-cash"],
+		[{ alertCashBelow: "5" }, "alert-cash"],
+		[{ alertColor: "red" }, "alert-color"],
+		[{ alertColor: "#12345" }, "alert-color"],
+		[{ alertColor: 12 }, "alert-color"]
+	];
+	for (const [patch, code, ringLimit] of cases) {
+		const res = fakeRes();
+		await handler(fakeRequest({
+			method: "POST",
+			headers: { origin: "http://127.0.0.1:61830", "content-type": "application/json" },
+			body: JSON.stringify({ ...base, ...patch })
+		}), res);
+		assert.equal(res.statusCode, 400, JSON.stringify(patch));
+		assert.equal(res.body.code, code, JSON.stringify(patch));
+		if (ringLimit !== undefined) assert.equal(res.body.ringLimit, ringLimit, JSON.stringify(patch));
+	}
+	assert.equal(writes, 0, "an invalid v4 field must not be stored");
+});
+
+test("config route accepts the fullRefs boundary and ignores unknown or non-balance keys", async () => {
+	let saved = null;
+	const handler = createConfigHandler({
+		plans: plansFor(),
+		listProviders: () => ["opencode-go", "deepseek-official"],
+		readDisplay: () => saved ?? {},
+		writeDisplay: (state) => {
+			saved = state;
+		},
+		getOrigin: () => "http://127.0.0.1:61830"
+	});
+	const base = { plans: ["opencode-go", "deepseek"], ringMode: "custom", ringPlan: "opencode-go", slots: [ROLLING] };
+	const boundary = fakeRes();
+	await handler(fakeRequest({
+		method: "POST",
+		headers: { origin: "http://127.0.0.1:61830", "content-type": "application/json" },
+		body: JSON.stringify({
+			...base,
+			fullRefs: { deepseek: 1e9, "opencode-go": -5, "xiaomi-mimo": "bad", nope: 0 }
+		})
+	}), boundary);
+	assert.equal(boundary.statusCode, 200);
+	assert.deepEqual(boundary.body.selected.fullRefs, { deepseek: 1e9 });
+	assert.equal("opencode-go" in boundary.body.selected.fullRefs, false);
+	assert.equal("xiaomi-mimo" in boundary.body.selected.fullRefs, false);
+
+	const fractional = fakeRes();
+	await handler(fakeRequest({
+		method: "POST",
+		headers: { origin: "http://127.0.0.1:61830", "content-type": "application/json" },
+		body: JSON.stringify({ ...base, fullRefs: { deepseek: 0.5 } })
+	}), fractional);
+	assert.equal(fractional.statusCode, 200);
+	assert.deepEqual(fractional.body.selected.fullRefs, { deepseek: 0.5 });
+});
+
+test("legacy POST maps alertBelow 0 to alerts off and a later threshold back on", async () => {
+	let saved = null;
+	const handler = createConfigHandler({
+		plans: plansFor(),
+		listProviders: () => ["opencode-go"],
+		readDisplay: () => saved ?? {},
+		writeDisplay: (state) => {
+			saved = state;
+		},
+		getOrigin: () => "http://127.0.0.1:61830"
+	});
+	const off = fakeRes();
+	await handler(fakeRequest({
+		method: "POST",
+		headers: { origin: "http://127.0.0.1:61830", "content-type": "application/json" },
+		body: JSON.stringify({ plans: ["opencode-go"], ringCount: 2, alertBelow: 0 })
+	}), off);
+	assert.equal(off.statusCode, 200);
+	assert.equal(saved.alertsEnabled, false);
+	assert.equal(saved.alertBelow, 0);
+	assert.equal(saved.alertCashBelow, 5);
+	assert.equal(saved.version, 4);
+
+	const on = fakeRes();
+	await handler(fakeRequest({
+		method: "POST",
+		headers: { origin: "http://127.0.0.1:61830", "content-type": "application/json" },
+		body: JSON.stringify({ plans: ["opencode-go"], ringCount: 2, alertBelow: 25 })
+	}), on);
+	assert.equal(on.statusCode, 200);
+	assert.equal(saved.alertsEnabled, true);
+	assert.equal(saved.alertBelow, 25);
 });
 
 test("usage route reports no plans explicitly", async () => {
@@ -767,11 +1101,17 @@ test("previewDisplayState sanitizes the unsaved selection without injecting defa
 	const plans = plansFor();
 	const preview = previewDisplayState(plans, ["deepseek", "bogus"], ["deepseek::balance::200", "deepseek::bogus", "opencode-go::rolling"]);
 	assert.deepEqual(preview.plans, ["deepseek"]);
-	assert.equal(preview.ringCount, 2);
-	assert.deepEqual(preview.ring, [
+	assert.equal(preview.ringMode, "custom");
+	assert.equal(preview.ringPlan, "deepseek");
+	assert.deepEqual(preview.slots, [
 		{ planId: "deepseek", metric: "balance", capacity: 200 },
 		{ planId: "opencode-go", metric: "rolling" }
 	]);
+	assert.deepEqual(preview.fullRefs, { deepseek: 200, "xiaomi-mimo": 100 });
+	assert.equal(preview.alertsEnabled, true);
+	assert.equal(preview.alertBelow, 10);
+	assert.equal(preview.alertCashBelow, 5);
+	assert.equal(preview.alertColor, "");
 	assert.equal(previewDisplayState(plans, [], []), undefined);
 });
 

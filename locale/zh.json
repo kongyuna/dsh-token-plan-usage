@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Token Plan 用量",
-    "description": "查看 OpenCode Go、DeepSeek、小米等 token plan 的剩余用量；可配置圆环和卡片。"
+    "description": "在侧栏圆环查看 OpenCode Go、DeepSeek、小米等套餐的剩余额度、余额与重置时间；可拖拽配置常驻指标、展开套餐、满环参考值和低额度提醒。"
   }
 }
